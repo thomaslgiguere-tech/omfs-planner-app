@@ -651,7 +651,17 @@ fn wire_rod(o: &Object, l: &Line, q: DVec3, d: f64) -> Shape {
     let h = l.up * (l.above[i] + l.below[i] + 2.0 * SPLINT_WIRE_HOLE_OVERSHOOT);
     parts::placed(o, &kernel::shapes::cone(q - h, q + h, d / 2.0, d / 2.0, 32))
 }
+/// The holes keep away from the arches the splint was made on: those of its step must be in place.
+pub fn other_step(case: &Case, id: Id) -> Option<&'static str> {
+    let own = made(case, id)?.kind == Kind::Intermediate;
+    match (own, case.intermediate.active) {
+        (true, false) => Some("Splint intermédiaire : « Préparer le splint intermédiaire » remet ses arcades en place pour les trous"),
+        (false, true) => Some("Cette gouttière n'est pas de l'étape intermédiaire : « Retour au plan » d'abord"),
+        _ => None,
+    }
+}
 pub fn wire_hole(case: &mut Case, id: Id, p: DVec3) -> Result<String, String> {
+    if let Some(w) = other_step(case, id) { return Err(w.into()); }
     let o = case.get(id).ok_or("Choisissez la gouttière")?;
     let (q, l) = wire_place(case, o, p)?;
     let s = Step { name: format!("Trou pour fil {}", wire_holes(o).len() + 1), kind: parts::Kind::Hole, add: false, mesh: wire_rod(o, &l, q, case.splint.wire), points: vec![o.pose.inverse().transform_point3(q)], source: WIRE.into(), ..Default::default() };
@@ -660,6 +670,7 @@ pub fn wire_hole(case: &mut Case, id: Id, p: DVec3) -> Result<String, String> {
 }
 /// All the holes at the diameter chosen.
 pub fn wire_resize(case: &mut Case, id: Id) -> Result<(), String> {
+    if let Some(w) = other_step(case, id) { return Err(w.into()); }
     let l = line(case)?;
     let o = case.get(id).ok_or("Choisissez la gouttière")?;
     let d = case.splint.wire;

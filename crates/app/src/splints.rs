@@ -257,6 +257,7 @@ fn solid(app: &mut App, ui: &mut Panel) {
 }
 
 fn wire(app: &mut App, ui: &mut Panel, id: Id) {
+    if let Some(w) = splint::other_step(app.case(), id) { help(ui, w); return; }
     if app.number(ui, "Diamètre", mm(0.5, 5.0), |c| c.splint.wire, |c, v| c.splint.wire = v) && !splint::wire_holes(app.case().get(id).unwrap()).is_empty() { app.slide("Diamètre", |c| { let _ = splint::wire_resize(c, id); }); }
     if ui.add(Button::new("Placer des trous").selected(app.tool == Tool::Wire)).on_hover_text("Cliquez dans le débord vers la joue. Le trou s'écarte tout seul des dents").clicked() { take(app, Tool::Wire); }
     let l: Vec<(u32, String)> = splint::wire_holes(app.case().get(id).unwrap()).iter().map(|s| (s.id, s.name.clone())).collect();
