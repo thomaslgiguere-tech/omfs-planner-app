@@ -1,6 +1,7 @@
 //! The top bar and the right-hand panels, in the add-on's order.
 use crate::app::{App, Section};
 use crate::camera::Axis;
+use crate::more::comma;
 use crate::tools::Tool;
 use crate::widgets::*;
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Ui as Panel, vec2};
@@ -210,8 +211,8 @@ fn moved_table(case: &Case, ui: &mut Panel, presets: &[Preset]) {
             for (name, a, b) in movement::tracked(case, o) {
                 let d = frame::clinical(&f.matrix3, b - a);
                 ui.label(name);
-                ui.label(format!("{:.1}", a.distance(b)));
-                for c in ceph::cells(d) { ui.label(RichText::new(&c).color(if c == "0.0" { DIM } else { Color32::from_rgb(255, 200, 64) })); }
+                ui.label(comma(format!("{:.1}", a.distance(b))));
+                for c in ceph::cells(d) { ui.label(RichText::new(comma(c.clone())).color(if c == "0.0" { DIM } else { Color32::from_rgb(255, 200, 64) })); }
                 ui.end_row();
             }
         }
@@ -222,12 +223,12 @@ fn ceph_table(case: &Case, ui: &mut Panel, id: &str) {
     egui::Grid::new(("ceph", id)).num_columns(4).spacing([14.0, 3.0]).striped(true).show(ui, |ui| {
         for t in ["Mesures", "Préop", "Planifié", "Écart"] { ui.label(RichText::new(t).color(DIM).size(12.0)); }
         ui.end_row();
-        let w = |v: Option<f64>| v.map_or("—".into(), |v| format!("{v:.1}°"));
+        let w = |v: Option<f64>| v.map_or("—".into(), |v| comma(format!("{v:.1}°")));
         for r in ceph::angles(case) {
             ui.label(r.label);
             ui.label(w(r.before));
             ui.label(w(r.after));
-            match (r.before, r.after) { (Some(a), Some(b)) => { let d = b - a; ui.label(RichText::new(format!("{d:+.1}°")).color(if d.abs() >= 0.05 { Color32::from_rgb(255, 200, 64) } else { DIM })); } _ => { ui.label("—"); } }
+            match (r.before, r.after) { (Some(a), Some(b)) => { let d = b - a; ui.label(RichText::new(comma(format!("{d:+.1}°"))).color(if d.abs() >= 0.05 { Color32::from_rgb(255, 200, 64) } else { DIM })); } _ => { ui.label("—"); } }
             ui.end_row();
         }
     });
@@ -627,7 +628,7 @@ fn one_cut(app: &mut App, ui: &mut Panel, k: Kind) {
         help(ui, format!("{} points. Glissez-les pour les corriger", c.points.len()));
         ui.horizontal(|ui| for (i, n) in ["droit", "gauche"].iter().enumerate() {
             sign(ui, Some(c.stops[i].is_some()));
-            if toggle(ui, app.tool == Tool::Stop(i), format!("Stop {n}")).on_hover_text("Jonction ptérygo-maxillaire").clicked() { app.tool = Tool::Stop(i); app.redraw(); }
+            if toggle(ui, app.tool == Tool::Stop(i), format!("Stop {n}")).on_hover_text("Jonction ptérygo-maxillaire").clicked() { app.tool = Tool::Stop(i); app.see_stop(); app.redraw(); }
         });
     }
 }
@@ -655,7 +656,7 @@ fn lefort(app: &mut App, ui: &mut Panel) {
         let rows: Vec<_> = ceph::angles(app.case()).into_iter().skip(3).collect();
         if rows.iter().all(|r| r.before.is_none()) { return help(ui, "Placez le milieu incisif du haut et les deux cuspides prémolaires"); }
         app.tick(ui, "Montrer le plan", "", |c| c.ortho.show_plane, |c, v| c.ortho.show_plane = v);
-        for r in rows { if let (Some(a), Some(b)) = (r.before, r.after) { ui.label(format!("{} : {a:.1}° → {b:.1}°  ({:+.1}°)", r.label, b - a)); } }
+        for r in rows { if let (Some(a), Some(b)) = (r.before, r.after) { ui.label(comma(format!("{} : de {a:.1}° à {b:.1}°  ({:+.1}°)", r.label, b - a))); } }
         help(ui, "Sagittal + : descend vers l'avant. Cant + : gauche plus haut.");
     });
     boxed(ui, "Bloc maxillo-mandibulaire", |ui| {
@@ -681,7 +682,7 @@ fn condyle_panel(app: &mut App, ui: &mut Panel) {
         opening(app, ui);
         match condyle::incisors(app.case()) {
             None => help(ui, "Placez le milieu incisif du bas pour lire l'ouverture en mm"),
-            Some(d) => { ui.label(format!("Aux incisives : {:.1} mm", (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt())); let w = movement::words(d); ui.label(format!("{}, {}", w[0], w[1])); }
+            Some(d) => { ui.label(comma(format!("Aux incisives : {:.1} mm", (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()))); let w = movement::words(d); ui.label(comma(format!("{}, {}", w[0], w[1]))); }
         }
         app.tick(ui, "Montrer l'axe", "", |c| c.ortho.show_axis, |c, v| c.ortho.show_axis = v);
         if condyle::axis_changed(app.case()) { bad(ui, "Les repères des condyles ont bougé"); if ui.button("Reprendre l'axe").clicked() { app.tell("Axe des condyles", condyle::take_axis); } }
@@ -694,7 +695,7 @@ fn condyle_panel(app: &mut App, ui: &mut Panel) {
             numbers(app, ui, id, false);
             let _ = mark_;
             let case = app.case();
-            for (n, a, b) in movement::tracked(case, case.get(id).unwrap()) { if let Some(f) = case.frame { ui.label(format!("{n} : {}", movement::short_words(frame::clinical(&f.matrix3, b - a)))); } }
+            for (n, a, b) in movement::tracked(case, case.get(id).unwrap()) { if let Some(f) = case.frame { ui.label(comma(format!("{n} : {}", movement::short_words(frame::clinical(&f.matrix3, b - a))))); } }
         }));
     }
 }
@@ -702,7 +703,7 @@ fn condyle_panel(app: &mut App, ui: &mut Panel) {
 pub fn opening(app: &mut App, ui: &mut Panel) {
     ui.horizontal(|ui| {
         let mut v = app.case().ortho.opening;
-        let r = ui.add(egui::Slider::new(&mut v, params::HINGE_MIN..=params::HINGE_MAX).suffix("°").fixed_decimals(1).text("Ouverture"));
+        let r = ui.add(egui::Slider::new(&mut v, params::HINGE_MIN..=params::HINGE_MAX).suffix("°").custom_formatter(|v, _| shown(v, 1)).custom_parser(|s| s.replace(',', ".").trim_end_matches('°').trim().parse().ok()).text("Ouverture"));
         if r.changed() { app.slide("Ouverture", |c| condyle::set_opening(c, v)); }
         if r.drag_stopped() || r.lost_focus() { app.editor.release(); }
         if ui.button("0").on_hover_text("Fermer").clicked() { app.now("Fermer", |c| { condyle::set_opening(c, 0.0); Ok(()) }); }
@@ -739,7 +740,7 @@ fn ceph_panel(app: &mut App, ui: &mut Panel) {
             for (g, n, d) in rows {
                 if g != group { group = g; for t in [g, "G / D", "Ant / Post", "Haut / Bas"] { ui.label(RichText::new(t).color(DIM).size(12.0)); } ui.end_row(); }
                 ui.label(n);
-                for c in ceph::cells(d) { ui.label(c); }
+                for c in ceph::cells(d) { ui.label(comma(c.to_string())); }
                 ui.end_row();
             }
         });

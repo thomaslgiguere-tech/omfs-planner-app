@@ -58,7 +58,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
     match &app.tool {
         // Root apices are inside the bone: the click goes through it.
         Tool::Landmark(id) if landmarks::under_mandible(id) => app.pick_where(ray, |o| o.role == Role::Teeth).or_else(|| app.pick(p)),
-        Tool::Cut(k) => { let id = ortho::bone_for(app.case(), *k)?.id; app.pick_where(ray, |o| o.id == id) }
+        Tool::Cut(k) => app.pick_cut(ray, *k),
         Tool::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
         Tool::Pair(scan) => { let id = if registration::starts(app.case(), *scan) { *scan } else { registration::partners(app.case(), *scan).0? }; app.pick_where(ray, |o| o.id == id) }
         Tool::Spring(key) => { let o = &app.case().occlusion; let id = if occlusion::starts(app.case(), key) { o.upper? } else { o.lower? }; app.pick_where(ray, |x| x.id == id) }
@@ -75,7 +75,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
     let ray = app.cam.ray(p, app.view_size());
     match s {
         Spot::Landmark(id) if landmarks::under_mandible(id) => app.pick_where(ray, |o| o.role == Role::Teeth).or_else(|| app.pick(p)),
-        Spot::Vertical(k, _) | Spot::Point(k, _) => { let id = ortho::bone_for(app.case(), *k)?.id; app.pick_where(ray, |o| o.id == id) }
+        Spot::Vertical(k, _) | Spot::Point(k, _) => app.pick_cut(ray, *k),
         Spot::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
         Spot::Spring(_, upper) => { let o = &app.case().occlusion; let id = if *upper { o.upper? } else { o.lower? }; app.pick_where(ray, |x| x.id == id) }
         Spot::Pair(scan, _, teeth) => { let id = if *teeth { registration::partners(app.case(), *scan).0? } else { *scan }; app.pick_where(ray, |o| o.id == id) }
@@ -104,6 +104,7 @@ pub fn click(app: &mut App, h: Hit) {
         Tool::Stop(side) => {
             app.now("Stop postérieur", |c| { let l = c.ortho.cuts.iter_mut().find(|c| c.kind == Kind::Lefort).ok_or("Tracez d'abord le Le Fort")?; l.stops[side] = Some(h.at); Ok(()) });
             app.tool = if side == 0 && ortho::cut(app.case(), Kind::Lefort).is_some_and(|c| c.stops[1].is_none()) { Tool::Stop(1) } else { Tool::None };
+            app.see_stop();
         }
     }
     app.redraw();
@@ -128,6 +129,7 @@ pub fn finish(app: &mut App) {
     // The Le Fort's line drawn: its stops come next.
     let stops = app.tool == Tool::Cut(Kind::Lefort) && ortho::cut(app.case(), Kind::Lefort).is_some_and(|c| c.points.len() >= 2 && c.stops[0].is_none());
     app.tool = if stops { Tool::Stop(0) } else { Tool::None };
+    app.see_stop();
     app.redraw();
 }
 pub fn back(app: &mut App) {

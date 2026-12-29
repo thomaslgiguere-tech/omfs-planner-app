@@ -55,7 +55,8 @@ pub fn is_lower(name: &str) -> bool { let n = name.to_lowercase().replace("base"
 pub fn bone(case: &Case, upper: bool) -> Option<&Object> {
     case.at(if upper { case.ortho.maxilla } else { case.ortho.mandible }).or_else(|| {
         let names: &[&str] = if upper { &["maxil", "crâne", "crane", "skull"] } else { &["mandib"] };
-        case.of_role(Role::Bone).filter(|o| o.of.is_none()).find(|o| names.iter().any(|n| o.name.to_lowercase().contains(n)))
+        // In that order: beside a « Maxillaire », « Base du crâne » is the skull without it.
+        names.iter().find_map(|n| case.of_role(Role::Bone).find(|o| o.of.is_none() && o.name.to_lowercase().contains(n)))
     })
 }
 pub fn bone_for(case: &Case, kind: Kind) -> Option<&Object> { bone(case, kind == Kind::Lefort) }
@@ -315,12 +316,13 @@ pub fn separate(case: &mut Case, upper: bool, p: &Progress) -> Result<String, St
         groups[big.iter().position(|k| *k == to).unwrap()].push(i);
     }
     let expected = if lefort { 2 } else { 1 + cuts.iter().filter(|c| c.kind.split()).count() };
-    let mut names = vec![];
+    let (mut names, mut sides) = (vec![], [0, 0]);
     groups.sort_by_key(|g| g[0] != distal); // the distal one first
     for g in groups {
         let mesh = if g.len() == 1 { Mesh::new(parts[g[0]].0.verts.clone(), parts[g[0]].0.tris.clone()) } else { Mesh::joined(g.iter().map(|i| &parts[*i].0)) };
         let is_distal = g[0] == distal;
         let on_left = (parts[g[0]].2 - parts[distal].2).dot(left) > 0.0;
+        if !is_distal && !lefort { sides[on_left as usize] += 1; }
         let (name, role, preset) = match (is_distal, lefort) {
             (true, true) => (format!("{} distal (Le Fort I)", source.name), Role::Segment, Some(Preset::Lefort)),
             (true, false) => (format!("{} distale", source.name), Role::Segment, Some(Preset::Bsso)),
@@ -341,10 +343,14 @@ pub fn separate(case: &mut Case, upper: bool, p: &Progress) -> Result<String, St
     }
     case.get_mut(source.id).unwrap().visible = false;
     case.ortho.cuts_visible = false;
-    if names.len() < expected {
+    // As many pieces as cuts is not enough: one side can give two and the other none.
+    let missed = cuts.iter().any(|c| c.kind.split() && sides[(c.kind == Kind::BssoL) as usize] == 0);
+    if names.len() < expected || missed {
         let how = if lefort { "prolongez le trait au-delà de l'os ou vérifiez les stops ptérygo-maxillaires" } else { "prolongez la courbe orange jusqu'à sortir par le cortex lingual" };
-        return Ok(format!("⚠ Coupe incomplète : {} morceau(x) au lieu de {expected} ; {how}", names.len()));
+        let which = match (missed, sides) { (true, [0, _]) if sides[1] > 0 => " à droite", (true, [_, 0]) if sides[0] > 0 => " à gauche", _ => "" };
+        return Ok(format!("⚠ Coupe incomplète{which} : {} morceau(x), {expected} attendus ; {how}", names.len()));
     }
+    if names.len() > expected { return Ok(format!("⚠ {} morceaux au lieu de {expected} : un trait coupe l'os deux fois ({})", names.len(), names.join(", "))); }
     Ok(format!("{} segments : {}", names.len(), names.join(", ")))
 }
 

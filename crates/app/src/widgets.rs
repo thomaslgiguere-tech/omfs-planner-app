@@ -16,12 +16,13 @@ pub fn style(ctx: &egui::Context) {
     });
 }
 
-pub fn help(ui: &mut Ui, t: impl Into<String>) { ui.label(RichText::new(t).size(11.5).color(DIM)); }
+pub fn help(ui: &mut Ui, t: impl Into<String>) { ui.label(RichText::new(comma(t.into())).size(11.5).color(DIM)); }
 pub fn good(ui: &mut Ui, t: impl Into<String>) { mark(ui, true, t); }
 pub fn bad(ui: &mut Ui, t: impl Into<String>) { mark(ui, false, t); }
+use crate::more::comma;
 /// A drawn tick or warning: the font has no reliable signs.
 pub fn mark(ui: &mut Ui, ok: bool, t: impl Into<String>) {
-    ui.horizontal_wrapped(|ui| { sign(ui, Some(ok)); ui.label(RichText::new(t).color(if ok { ui.visuals().text_color() } else { BAD })); });
+    ui.horizontal_wrapped(|ui| { sign(ui, Some(ok)); ui.label(RichText::new(comma(t.into())).color(if ok { ui.visuals().text_color() } else { BAD })); });
 }
 /// Done, wrong, or not yet.
 pub fn sign(ui: &mut Ui, ok: Option<bool>) {
@@ -98,6 +99,12 @@ pub const fn deg(min: f64, max: f64) -> Num { Num { unit: "°", min, max, digits
 pub const fn count(min: f64, max: f64) -> Num { Num { unit: "", min, max, digits: 0, speed: 0.1 } }
 pub const fn part() -> Num { Num { unit: "", min: 0.0, max: 1.0, digits: 2, speed: 0.005 } }
 
+/// With a comma, and never « -0,0 ».
+pub fn shown(v: f64, digits: usize) -> String {
+    let t = format!("{v:.digits$}").replace('.', ",");
+    if t.starts_with('-') && t.chars().all(|c| "-0,".contains(c)) { t[1..].into() } else { t }
+}
+
 /// Name on the left, number on the right: drag it, or click and type. Returns the new value while it changes.
 pub fn number(ui: &mut Ui, label: &str, value: f64, n: Num) -> (Option<f64>, bool) {
     let mut v = value;
@@ -107,7 +114,7 @@ pub fn number(ui: &mut Ui, label: &str, value: f64, n: Num) -> (Option<f64>, boo
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui.add_sized([92.0, 22.0], egui::DragValue::new(&mut v).range(n.min..=n.max).suffix(n.unit).fixed_decimals(n.digits).speed(n.speed)
                 .custom_parser(|s| s.replace(',', ".").trim_end_matches(|c: char| c.is_alphabetic() || c == '°' || c == ' ').trim().parse().ok())
-                .custom_formatter(move |v, _| format!("{v:.*}", n.digits).replace('.', ",")));
+                .custom_formatter(move |v, _| shown(v, n.digits)));
             if r.changed() && v != value { out.0 = Some(v); }
             out.1 = r.drag_stopped() || r.lost_focus();
         });

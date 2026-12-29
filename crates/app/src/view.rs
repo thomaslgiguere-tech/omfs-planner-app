@@ -87,6 +87,18 @@ impl App {
             Some((t, Hit { object: x.id, at, normal: if normal.dot(d.as_dvec3()) > 0.0 { -normal } else { normal }, view: d.as_dvec3(), tri }))
         }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
     }
+    /// On the bone a cut goes through; for a BSSO, on its own side only: a click in front of one ramus lands on the other.
+    pub fn pick_cut(&self, ray: (Vec3, Vec3), k: plan::ortho::Kind) -> Option<Hit> {
+        let b = plan::ortho::bone_for(self.case(), k)?;
+        if !k.split() { return self.pick_where(ray, |o| o.id == b.id); }
+        let left = self.case().axes()[0] * if k == plan::ortho::Kind::BssoL { 1.0 } else { -1.0 };
+        let inv = b.pose.inverse();
+        let (o, d) = (inv.transform_point3(ray.0.as_dvec3()).as_vec3(), inv.transform_vector3(ray.1.as_dvec3()).as_vec3());
+        let at = |t: f32| (ray.0 + ray.1 * t).as_dvec3();
+        let (t, tri) = b.mesh.crossings(o, d).into_iter().filter(|c| (at(c.0) - b.center()).dot(left) > 0.0).min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let normal = b.pose.transform_vector3(b.mesh.face_normal(tri).as_dvec3()).normalize_or_zero();
+        Some(Hit { object: b.id, at: at(t), normal: if normal.dot(ray.1.as_dvec3()) > 0.0 { -normal } else { normal }, view: ray.1.as_dvec3(), tri })
+    }
     pub fn pick(&self, p: Vec2) -> Option<Hit> { self.pick_where(self.cam.ray(p, self.view_size()), |_| true) }
 
     // --- Sculpting
@@ -757,6 +769,9 @@ impl App {
     }
 
     /// Blender's axis views, turned with the patient's frame once it is built.
+    /// A posterior stop is placed from its own side.
+    pub fn see_stop(&mut self) { if let Tool::Stop(s) = self.tool { let to = self.facing(self.anim.map_or(self.cam, |a| a.1), if s == 0 { Axis::Left } else { Axis::Right }); self.go(to); } }
+
     pub fn facing(&self, base: Camera, axis: Axis) -> Camera {
         let mut c = base.axis(axis);
         if let Some(f) = self.shown().frame { c.rot = (Quat::from_mat3(&f.matrix3.as_mat3()) * c.rot).normalize(); }
@@ -901,6 +916,7 @@ impl App {
 }
 
 pub fn text(paint: &egui::Painter, at: Pos2, a: Align2, s: &str, size: f32, c: Color32) {
+    let s = &crate::more::comma(s.into());
     paint.text(at + vec2(1.0, 1.0), a, s, FontId::proportional(size), Color32::BLACK);
     paint.text(at, a, s, FontId::proportional(size), c);
 }

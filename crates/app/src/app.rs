@@ -156,10 +156,11 @@ impl App {
     pub fn object(&self) -> Option<&Object> { self.case().at(self.selected) }
     pub fn go(&mut self, to: Camera) { self.anim = Some((self.cam, to, Instant::now())); self.ctx.request_repaint(); }
 
-    pub fn say(&mut self, text: impl Into<String>) { self.note(text.into(), false); }
+    pub fn say(&mut self, text: impl Into<String>) { let t = text.into(); let bad = t.starts_with('⚠'); self.note(t, bad); }
     pub fn warn(&mut self, text: impl Into<String>) { self.note(text.into(), true); }
     fn note(&mut self, text: String, bad: bool) {
         if text.is_empty() { return; }
+        let text = crate::more::comma(text.trim_start_matches(['⚠', ' ']).into()); // no such sign in the font
         self.notes.retain(|n| n.text != text);
         self.notes.push(Note { text, bad, at: Instant::now() });
         self.ctx.request_repaint_after(std::time::Duration::from_secs(8));

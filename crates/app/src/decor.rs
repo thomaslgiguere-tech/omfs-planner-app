@@ -130,13 +130,16 @@ impl App {
             self.sheets(&mut d);
             let sheets: Vec<_> = d.cache.sheets.iter().map(|s| s.2.clone()).collect();
             for m in sheets { d.show(m, [1.0, 0.35, 0.3, 0.45], true); }
-            for c in &case.ortho.cuts {
+            // One cut in hand: the others would catch its clicks.
+            for c in case.ortho.cuts.iter().filter(|c| !matches!(self.tool, Tool::Cut(k) if k != c.kind)) {
                 for (i, p) in c.vertical.iter().enumerate() { d.spot(Spot::Vertical(c.kind, i), *p, 1.0, BLUE, String::new(), true); }
                 for (i, p) in c.points.iter().enumerate() { d.spot(Spot::Point(c.kind, i), *p, 1.0, ORANGE, String::new(), true); }
                 for (i, p) in c.stops.iter().enumerate() { if let Some(p) = p { d.spot(Spot::Stop(i), *p, 1.4, BLUE, String::new(), true); } }
                 if c.points.len() > 1 && !c.kind.split() { let l = ortho::smooth_line(&c.points, 12); d.path(&l, ORANGE, true); }
                 if c.vertical.len() == 2 { d.path(&c.vertical, BLUE, true); }
             }
+            // The ramus stands in front of the pterygomaxillary junction.
+            if let Tool::Stop(_) = self.tool { let b = ortho::bone_for(case, Kind::Lefort).map(|b| b.id); for o in &case.objects { if Some(o.id) != b { d.faded.insert(o.id, 0.0); } } }
             if let Tool::Cut(k) = self.tool && k.split() && let Some(b) = ortho::bone_for(case, k) { d.faded.insert(b.id, 0.75); }
         }
         // --- Movements: where the followed points were and are. Nothing once the movement is locked.
