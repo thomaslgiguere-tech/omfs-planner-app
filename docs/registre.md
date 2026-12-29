@@ -73,7 +73,7 @@ Les points à confirmer sont dans `journal.md`.
 
 | Élément | Sort | Étape | Source | Statut |
 |---|---|---|---|---|
-| Peindre une zone, en faire une coque | Simplifié | 4 | `guide_workshop.py` | à essayer ; chiffres pas comparés |
+| Peindre une zone, en faire une coque | Simplifié | 4 | `guide_workshop.py` ; essai `parite_guide` | à essayer ; mêmes chiffres que Blender |
 | Bord de coupe du guide, lissage de l'extérieur seulement | Identique | 4 | `guide_workshop.py` | à essayer |
 | Sculpture : Smooth, Flatten, Clay Strips, Inflate, Grab, masque | Identique | 1, 4 | Ces pinceaux seulement | à essayer |
 | Zone du pinceau visible sur la surface ; choix Sphère (Blender) ou Surface (Meshmixer, ne traverse pas une paroi mince) | Remplacé | 1, 4 | Demande du chirurgien (2026-12-28) ; essai `vue_3d` | fait |
@@ -83,8 +83,8 @@ Les points à confirmer sont dans `journal.md`.
 | Sélection de faces : pinceau, lasso, liée, par angle | Simplifié | 4 | Sans « mode Édition » | à essayer |
 | Effacer et combler, densifier, boucher | Identique | 4 | `trim.py` | à essayer |
 | Coupe plane | Identique | 4 | `trim.py` | à essayer |
-| Manchons, trous de fixation et d'irrigation | Identique | 4 | `sleeves.py` | à essayer |
-| Pins, bras, renforts | Identique | 4 | `pins.py` | à essayer |
+| Manchons, trous de fixation et d'irrigation | Identique | 4 | `sleeves.py` ; essai `parite_guide` | à essayer ; mêmes chiffres que Blender |
+| Pins, bras, renforts | Identique | 4 | `pins.py` ; essai `parite_guide` | à essayer ; mêmes chiffres que Blender |
 | Méga Boolean | Remplacé | 4 | La recette fait l'ordre toute seule | à essayer |
 | Texte gravé ou en relief | Identique | 4 | `text_labels.py` | à essayer |
 | Base de modèle | Identique | 4 | `model_base.py` | à essayer |

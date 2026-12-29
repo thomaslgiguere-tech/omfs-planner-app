@@ -62,7 +62,7 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **40.** Les fenêtres « Choisir un fichier » et « Enregistrer sous » du Mac : je ne peux pas les cliquer moi-même.
 - [ ] **41.** Lancer l'IA depuis le bouton « Démarrer » : le programme a été appelé, pas ce bouton.
 - [ ] **42.** Contrôle du bite avec un vrai STL Bite : essayé sur des arcades synthétiques seulement.
-- [ ] **43.** Tissus mous et atelier de guides : essayés sur le vrai cas, sans comparer les chiffres avec Blender.
+- [ ] **43.** Tissus mous : essayés sur le vrai cas, sans comparer les chiffres avec Blender. **Guide : comparé le 2026-12-29, mêmes chiffres** (`essais/parite_guide/`). Le bord du guide s'arrête maintenant juste à l'intérieur de ce qui est peint, comme dans Blender. Restent à comparer : sculpture, texte, guide qui suit le segment.
 - [ ] **44.** Un deuxième patient. Tout a été essayé sur un seul cas.
 - [ ] **45.** Une vraie impression : le fichier `.goo` est relu et contrôlé, rien n'a été imprimé.
 - [ ] **46.** Splint final d'un cas segmentaire ; fabriquer un splint allégé en vrai.
