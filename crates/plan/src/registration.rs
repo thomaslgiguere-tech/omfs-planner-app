@@ -1,7 +1,7 @@
 //! An intraoral scan brought onto the CBCT teeth: point pairs, then refined on the crowns only. The CBCT teeth never
 //! move; the scan moves rigidly, its shape never changes. Freezing makes the place found its position zero.
 use crate::case::{Case, Id, Object, Role, Shape, Zones};
-use crate::{params, record};
+use crate::{movement, params, record};
 use kernel::glam::{DAffine3, DVec3, Vec3};
 use kernel::{Mesh, Progress, fit};
 use rayon::prelude::*;
@@ -74,6 +74,7 @@ pub fn partners(case: &Case, scan: Id) -> (Option<Id>, Option<Id>) {
 
 fn working(case: &Case, scan: Id) -> Result<&Object, String> {
     if frozen(case, scan) { return Err("Position dentaire initiale cannée : décannez-la pour refaire la superposition".into()); }
+    if case.occlusion.upper == Some(scan) && case.occlusion.start.is_some() { return Err("L'arcade du haut est assise en occlusion : « Départ » (Assise de l'occlusion) avant de refaire la superposition".into()); }
     case.need(Some(scan), "l'empreinte")
 }
 
@@ -189,7 +190,7 @@ pub fn map(case: &Case, scan: Id) -> Option<Vec<(Mesh, [f32; 4])>> {
     let (o, t) = (case.get(scan)?, case.at(partners(case, scan).0)?);
     let r = of(case, scan);
     if r.crowns.0.len() != o.mesh.verts.len() { return None; }
-    let to = t.pose.inverse() * o.pose;
+    let to = movement::preop(case, t).inverse() * movement::preop(case, o);
     t.mesh.bvh();
     let d: Vec<f64> = o.mesh.verts.par_iter().zip(r.crowns.0.par_iter()).map(|(v, w)| if *w > 0.5 { t.mesh.nearest(to.transform_point3(v.as_dvec3()).as_vec3()).distance as f64 } else { -1.0 }).collect();
     let of_tri = |i: u32| { let l = o.mesh.tris[i as usize].map(|v| d[v as usize]); if l.iter().any(|x| *x < 0.0) { 3 } else { let m = l.into_iter().fold(0.0, f64::max); if m <= params::REG_TARGET_ERROR { 0 } else if m <= params::REG_WARN_ERROR { 1 } else { 2 } } };
@@ -234,7 +235,7 @@ pub fn fuse(case: &mut Case, scan: Id, p: &Progress) -> Result<String, String> {
     let (s, t) = (case.get(scan).ok_or("Empreinte introuvable")?, case.need(partners(case, scan).0, "les dents du CBCT")?);
     let (teeth, name) = (t.id, t.name.clone());
     let original = fused(case, teeth).map_or(t.mesh.clone(), |f| f.original.clone());
-    let out = crate::fusion::fuse(&s.mesh, &r.crowns.0, &(t.pose.inverse() * s.pose), &original, p)?;
+    let out = crate::fusion::fuse(&s.mesh, &r.crowns.0, &(movement::preop(case, t).inverse() * movement::preop(case, s)), &original, p)?;
     let f = Fused { teeth, scan, original, crowns: Zones(Arc::new(out.crowns)), exact: out.exact, note: out.note, mean: out.fit.mean, p95: out.fit.p95, max: out.max };
     let said = format!("{name} : couronnes de l'empreinte, écart moyen {:.3} mm, 95 % sous {:.3} mm", f.mean, f.p95).replace('.', ",");
     case.fused.retain(|x| x.teeth != teeth);
@@ -271,6 +272,26 @@ pub mod tests {
         let away = DAffine3::from_rotation_translation(DQuat::from_axis_angle(DVec3::new(0.3, 1.0, 0.4).normalize(), 0.7), DVec3::new(60.0, 12.0, -40.0));
         let id = c.add("Empreinte du bas", Role::Scan, scan.moved(&away)).id;
         (c, id, away)
+    }
+
+    /// Seated in occlusion, the scan still gives its crowns where the CBCT has them.
+    #[test]
+    fn crowns_come_from_the_start_not_from_the_occlusion() {
+        let (mut c, id, away) = arch();
+        let p = Progress::default();
+        c.get_mut(id).unwrap().pose = away.inverse();
+        suggest(&mut c, id).unwrap();
+        refine(&mut c, id, &p).unwrap();
+        freeze(&mut c, id).unwrap();
+        let teeth = c.named("Dents du bas").map(|o| o.id);
+        of_mut(&mut c, id).teeth = teeth; // whatever arch the scan is said to be
+        let mut seated = c.clone();
+        let home = c.get(id).unwrap().pose;
+        (seated.occlusion.upper, seated.occlusion.start) = (Some(id), Some(home));
+        seated.get_mut(id).unwrap().pose = DAffine3::from_translation(DVec3::new(0.5, -3.0, 2.0)) * home;
+        for c in [&mut c, &mut seated] { fuse(c, id, &p).unwrap(); }
+        let at = |c: &Case| { let t = partners(c, id).0.unwrap(); (fused(c, t).unwrap().max, c.get(t).unwrap().mesh.volume()) };
+        assert!((at(&c).0 - at(&seated).0).abs() < 1e-9 && (at(&c).1 - at(&seated).1).abs() < 1e-6, "{:?} {:?}", at(&c), at(&seated));
     }
 
     /// The mouth closed, the mandible's box also holds the upper teeth.

@@ -814,7 +814,7 @@ impl App {
         crate::snapshot::draw(self, &paint, r);
         if self.snap.to.is_some() {
             // A picture: what was measured and named, no helper.
-            for l in &self.decor.labels { if let Some(p) = self.cam.project(l.0.as_vec3(), self.view_size()) { text(&paint, at(p) + vec2(6.0, -6.0), Align2::LEFT_BOTTOM, &l.1, 13.0, l.2); } }
+            self.labels(&paint, r);
             return;
         }
         let hot = if self.grab.is_none() { self.handle_at(self.pointer - v(r.min)) } else { None };
@@ -879,8 +879,20 @@ impl App {
             paint.rect_filled(b, 6.0, Color32::from_rgba_unmultiplied(30, 70, 120, 235));
             paint.galley(b.min + vec2(12.0, 6.0), g, Color32::WHITE);
         }
-        for l in &self.decor.labels {
-            if let Some(p) = self.cam.project(l.0.as_vec3(), self.view_size()) { text(&paint, at(p) + vec2(6.0, -6.0), Align2::LEFT_BOTTOM, &l.1, 13.0, l.2); }
+        self.labels(&paint, r);
+    }
+
+    /// Beside their points, from top to bottom; one that would cover another goes just below it.
+    fn labels(&self, paint: &egui::Painter, r: Rect) {
+        let mut l: Vec<(Pos2, &str, Color32)> = self.decor.labels.iter().filter_map(|l| Some((r.min + egui::Vec2::from(self.cam.project(l.0.as_vec3(), self.view_size())?.to_array()) + vec2(6.0, -6.0), l.1.as_str(), l.2))).collect();
+        l.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+        let mut taken: Vec<Rect> = vec![];
+        for (mut p, t, c) in l {
+            let size = paint.layout_no_wrap(t.into(), FontId::proportional(13.0), c).size();
+            let place = |p: Pos2| Rect::from_min_size(pos2(p.x, p.y - size.y), size);
+            for _ in 0..12 { let Some(k) = taken.iter().filter(|k| k.shrink(1.0).intersects(place(p))).map(|k| k.max.y).reduce(f32::max) else { break }; p.y = k + size.y; }
+            taken.push(place(p));
+            text(paint, p, Align2::LEFT_BOTTOM, t, 13.0, c);
         }
     }
 

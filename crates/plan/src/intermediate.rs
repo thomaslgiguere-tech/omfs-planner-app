@@ -47,12 +47,6 @@ pub fn sources(case: &Case) -> (Option<&Object>, Option<&Object>) {
         Source::Scans => (case.at(s.upper).or_else(|| case.at(o.upper)), case.at(s.lower).or_else(|| case.at(o.lower))),
     }
 }
-/// Where an arch was before any movement, the seating of the occlusion included.
-fn preop(case: &Case, o: &Object) -> DAffine3 {
-    if case.occlusion.upper == Some(o.id) && let Some(s) = case.occlusion.start { return s; }
-    movement::preop(case, o)
-}
-
 pub fn problem(case: &Case) -> Option<String> {
     if movement::segment(case, Preset::Bsso).is_none() { return Some("Séparez d'abord la mandibule (BSSO)".into()); }
     match sources(case) {
@@ -67,7 +61,7 @@ fn unregistered(case: &Case) -> Option<String> {
     let (u, l) = sources(case);
     for (upper, scan) in [(true, u?), (false, l?)] {
         let Some(teeth) = cbct_teeth(case, upper).filter(|t| t.id != scan.id) else { continue };
-        let m = preop(case, teeth).inverse() * preop(case, scan);
+        let m = movement::preop(case, teeth).inverse() * movement::preop(case, scan);
         teeth.mesh.bvh();
         let p: Vec<_> = occlusion::some(&scan.mesh, INTERMEDIATE_FIT_SAMPLES).collect();
         let share = p.par_iter().filter(|p| teeth.mesh.nearest_within(m.transform_point3(p.as_dvec3()).as_vec3(), INTERMEDIATE_FIT_REACH as f32).is_some()).count() as f64 / p.len().max(1) as f64;
@@ -84,12 +78,12 @@ fn copy(case: &mut Case, mesh: Shape, by: &str, name: &str, color: [f32; 4], pos
     (o.color, o.pose, o.locked) = (color, pose, true);
 }
 fn lower_pose(case: &Case) -> Option<DAffine3> {
-    Some(movement::current(movement::segment(case, Preset::Bsso)?) * preop(case, sources(case).1?))
+    Some(movement::current(movement::segment(case, Preset::Bsso)?) * movement::preop(case, sources(case).1?))
 }
 /// The step's arches made, or brought up to date with the plan.
 pub fn update(case: &mut Case) {
     let (Some(u), Some(l)) = sources(case) else { return };
-    let (um, up, lm) = (u.mesh.clone(), preop(case, u), l.mesh.clone());
+    let (um, up, lm) = (u.mesh.clone(), movement::preop(case, u), l.mesh.clone());
     let lp = lower_pose(case).unwrap_or(DAffine3::IDENTITY);
     copy(case, um, UPPER, "Arcade du haut (préop)", INTERMEDIATE_COLOURS[0], up);
     copy(case, lm, LOWER, "Arcade du bas (opérée)", INTERMEDIATE_COLOURS[1], lp);

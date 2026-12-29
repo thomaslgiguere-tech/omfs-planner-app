@@ -122,7 +122,13 @@ pub fn isolate(case: &mut Case, ids: &[Id]) {
     aside.dedup();
     case.occlusion.aside = aside;
 }
-pub fn show_rest(case: &mut Case) { for id in std::mem::take(&mut case.occlusion.aside) { if let Some(o) = case.get_mut(id) { o.visible = true; } } }
+pub fn show_rest(case: &mut Case) {
+    for id in std::mem::take(&mut case.occlusion.aside) { if let Some(o) = case.get_mut(id) { o.visible = true; } }
+    // Once locked in, the arches are only the set-up: beside the plan they would show a place the bones do not have.
+    if case.occlusion.record.is_some() {
+        for id in [case.occlusion.upper, case.occlusion.lower].into_iter().flatten() { if registration::partners(case, id).0.is_some() && let Some(o) = case.get_mut(id) { o.visible = false; } }
+    }
+}
 pub fn restore_borders(case: &mut Case) {
     for u in std::mem::take(&mut case.occlusion.untrimmed) {
         if let Some(o) = case.get_mut(u.scan) { (o.mesh, o.zones) = (u.mesh, Zones::default()); }

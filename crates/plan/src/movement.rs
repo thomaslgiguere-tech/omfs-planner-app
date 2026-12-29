@@ -167,6 +167,7 @@ pub fn release(case: &mut Case, id: Id) {
 
 /// An object's pose before any planned movement.
 pub fn preop(case: &Case, o: &Object) -> DAffine3 {
+    if case.occlusion.upper == Some(o.id) && let Some(s) = case.occlusion.start { return s; }
     if let Some(m) = &o.movement { return m.preop; }
     if let Some(p) = guide_preop(o) { return p; }
     case.objects.iter().filter_map(|s| s.movement.as_ref()).flat_map(|m| &m.followers).find(|f| f.0 == o.id).map_or(o.pose, |f| f.1)
