@@ -51,7 +51,11 @@ pub fn decor(app: &App, d: &mut Decor) {
     if app.tool != Tool::None && !matches!(app.tool, Tool::Screw(_)) || app.session.is_some() { return; }
     let model = app.active == Section::Model;
     let seen = |id: Id| c.get(id).is_some_and(|o| o.visible);
-    for s in c.guide.sites.iter().filter(|s| seen(s.part) && s.model == model) { if let Some((p, _)) = pins::stop(c, s) { d.spot(Spot::Pin(s.n, model), p, 1.0, PIN, String::new(), true); } }
+    for s in c.guide.sites.iter().filter(|s| seen(s.part) && s.model == model) { if let Some((p, _)) = pins::stop(c, s) { 
+        // With its male, the shoulder would hide a small ball.
+        let r = if s.arm.is_some() || s.male { c.guide.pins.shoulder as f32 / 2.0 + 0.3 } else { 1.0 };
+        d.spot(Spot::Pin(s.n, model), p, r, PIN, String::new(), true);
+    } }
     if model { return; }
     for (k, s) in c.guide.screws.iter().enumerate() {
         if c.get(s.object).is_some_and(|o| o.visible) { for (end, p) in [(false, s.a), (true, s.b)] { d.spot(Spot::Screw(k, end), p, 0.9, GOLD, String::new(), true); } }
