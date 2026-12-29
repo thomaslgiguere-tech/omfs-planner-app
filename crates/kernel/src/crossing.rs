@@ -3,10 +3,17 @@ use crate::mesh::Mesh;
 use glam::DVec3;
 use rayon::prelude::*;
 
+/// mm: vertices are kept in single precision, a few millionths of a millimetre off at 100 mm.
+const ROUNDING: f64 = 1e-4;
+
 fn edge_cuts(p: DVec3, q: DVec3, t: [DVec3; 3]) -> bool {
     let vol = |a: DVec3, b: DVec3, c: DVec3, d: DVec3| (b - a).cross(c - a).dot(d - a);
     let (s, e) = (vol(t[0], t[1], t[2], p), vol(t[0], t[1], t[2], q));
     if s * e >= 0.0 { return false; }
+    // Triangles thinner than a rounding cross each other by nothing one could print.
+    let two = (t[1] - t[0]).cross(t[2] - t[0]).length();
+    let longest = (0..3).map(|k| t[k].distance(t[(k + 1) % 3])).fold(0.0, f64::max);
+    if two < longest * ROUNDING || s.abs().min(e.abs()) < two * ROUNDING { return false; }
     let (a, b, c) = (vol(p, q, t[0], t[1]), vol(p, q, t[1], t[2]), vol(p, q, t[2], t[0]));
     (a > 0.0 && b > 0.0 && c > 0.0) || (a < 0.0 && b < 0.0 && c < 0.0)
 }

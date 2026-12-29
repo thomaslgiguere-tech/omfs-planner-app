@@ -7,16 +7,19 @@ use std::cmp::Reverse;
 const NODE: usize = 2000; // triangles per piece
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Brush { Smooth, Inflate, Mask }
+pub enum Brush { Smooth, Inflate, Mask, Flatten, Clay, Grab }
 
 impl Brush {
-    pub fn strength(self) -> f32 { match self { Brush::Smooth => 0.7, Brush::Inflate => 0.5, Brush::Mask => 1.0 } }
+    pub const ALL: [Brush; 6] = [Brush::Smooth, Brush::Inflate, Brush::Mask, Brush::Flatten, Brush::Clay, Brush::Grab];
+    pub fn strength(self) -> f32 { match self { Brush::Smooth => 0.7, Brush::Mask => 1.0, Brush::Grab => 0.4, _ => 0.5 } }
     /// Distance between two dabs, as a part of the diameter.
-    pub fn spacing(self) -> f32 { if self == Brush::Smooth { 0.05 } else { 0.10 } }
-    /// Blender's "Adjust Strength for Spacing": 1 / (sum of overlapping falloffs), 0.2 at 10 %. Smooth does not use it,
-    /// Mask takes (1 + 0.2) / 2 (measured on a real mouse stroke).
-    pub fn overlap(self) -> f32 { match self { Brush::Smooth => 1.0, Brush::Inflate => 0.2, Brush::Mask => 0.6 } }
-    pub fn hardness(self) -> f32 { if self == Brush::Mask { 0.5 } else { 0.0 } }
+    pub fn spacing(self) -> f32 { if matches!(self, Brush::Smooth | Brush::Clay) { 0.05 } else { 0.10 } }
+    /// Blender's "Adjust Strength for Spacing": 1 / (sum of overlapping falloffs), 0.2 at 10 %. Smooth and Clay do not
+    /// use it, Mask and Flatten take (1 + 0.2) / 2 (measured on a real mouse stroke).
+    pub fn overlap(self) -> f32 { match self { Brush::Smooth | Brush::Clay | Brush::Grab => 1.0, Brush::Inflate => 0.2, Brush::Mask | Brush::Flatten => 0.6 } }
+    pub fn hardness(self) -> f32 { match self { Brush::Mask | Brush::Clay => 0.5, _ => 0.0 } }
+    /// Aimed at the surface as it is now, not as it was when the stroke began.
+    pub fn follows(self) -> bool { matches!(self, Brush::Smooth | Brush::Flatten | Brush::Clay) }
 }
 
 /// What the brush touches around the point aimed at.
@@ -55,9 +58,13 @@ pub struct Sculpt {
     /// Distance / radius of the region shown under the mouse, FAR elsewhere.
     pub zone: Vec<f32>,
     shown: Vec<u32>,
+    held: Vec<(u32, f32)>,
 }
 
 pub const FAR: f32 = 2.0;
+/// Clay Strips: height of the plane it fills up to (part of the radius: 0.18 + the brush's own 0.15), and its gain.
+const CLAY_LIFT: f32 = 0.33;
+const CLAY_GAIN: f32 = 0.13;
 
 pub fn falloff(d: f32, radius: f32, hardness: f32) -> f32 {
     let r = d / radius;
@@ -172,7 +179,7 @@ impl Sculpt {
         let neighbours = lists(n, kept);
         let mut s = Self {
             pos: order.iter().map(|i| verts[*i as usize]).collect(), normals: vec![], mask: vec![0.0; n], tris: new_tris, order, nodes, node_of, faces, neighbours,
-            before: vec![], slot: vec![u32::MAX; n], stale: vec![], mark: vec![0; n], round: 0, walked: vec![f32::INFINITY; n], zone: vec![FAR; n], shown: vec![],
+            before: vec![], slot: vec![u32::MAX; n], stale: vec![], mark: vec![0; n], round: 0, walked: vec![f32::INFINITY; n], zone: vec![FAR; n], shown: vec![], held: vec![],
         };
         s.normals = (0..n as u32).into_par_iter().map(|v| s.normal(v)).collect();
         for i in 0..s.nodes.len() { (s.nodes[i].min, s.nodes[i].max) = s.bounds(i); }
@@ -312,7 +319,7 @@ impl Sculpt {
             (f > 0.0).then_some((i, f))
         };
         let touched: Vec<(u32, f32)> = match reach {
-        Reach::Surface(from, tri) => self.walk(from, tri, radius, brush != Brush::Smooth).into_iter().filter_map(|(i, d)| weight(self, i, d)).collect(),
+        Reach::Surface(from, tri) => self.walk(from, tri, radius, !brush.follows()).into_iter().filter_map(|(i, d)| weight(self, i, d)).collect(),
         Reach::Ball(centre) => self.nodes.par_iter().flat_map_iter(|n| {
             let near = centre.clamp(n.min, n.max).distance_squared(centre) < radius * radius;
             let r = if near { n.verts.clone() } else { 0..0 };
@@ -322,6 +329,22 @@ impl Sculpt {
         for (i, _) in &touched { self.keep(*i); }
         let s = strength * strength;
         match brush {
+            Brush::Flatten | Brush::Clay => {
+                let centre = match reach { Reach::Ball(c) | Reach::Surface(c, _) => c };
+                let (normal, middle) = self.mean_plane(&touched, centre, radius, if brush == Brush::Clay { 1.0 } else { 0.75 });
+                if normal == Vec3::ZERO { return; }
+                if brush == Brush::Flatten {
+                    // Reversed, Blender divides by 6: 0.5, and the plain correction.
+                    let k = s * overlap * if invert { -1.0 / 6.0 } else { 1.0 };
+                    for &(i, f) in &touched { let p = self.pos[i as usize]; self.place(i, p - normal * ((p - middle).dot(normal) * f * k)); }
+                } else {
+                    // Up to a plane a little above the surface, never pulled down to it.
+                    let way = if invert { -normal } else { normal };
+                    let top = middle + way * (radius * CLAY_LIFT);
+                    for &(i, f) in &touched { let p = self.pos[i as usize]; let under = (top - p).dot(way); if under > 0.0 { self.place(i, p + way * (under * f * s * CLAY_GAIN)); } }
+                }
+            }
+            Brush::Grab => self.held = touched.iter().map(|(i, f)| (*i, f * strength)).collect(),
             Brush::Inflate => {
                 let amount = radius * s * overlap * if invert { -0.125 } else { 0.25 };
                 for &(i, f) in &touched { let n = self.before[self.slot[i as usize] as usize].normal; self.place(i, self.pos[i as usize] + n * (f * amount)); }
@@ -346,7 +369,39 @@ impl Sculpt {
                 self.stale.push(i);
             }
         }
-        if brush != Brush::Mask { self.grow(&touched); }
+        if !matches!(brush, Brush::Mask | Brush::Grab) { self.grow(&touched); }
+    }
+
+    /// Mean direction and place of the surface under the brush, the middle counting most.
+    fn mean_plane(&self, touched: &[(u32, f32)], centre: Vec3, radius: f32, part: f32) -> (Vec3, Vec3) {
+        let (mut n, mut p, mut w) = (Vec3::ZERO, Vec3::ZERO, 0.0);
+        for (i, _) in touched {
+            let (at, d) = (self.pos[*i as usize], self.pos[*i as usize].distance(centre));
+            n += self.normals[*i as usize] * falloff(d, radius * part, 0.0);
+            let f = falloff(d, radius, 0.0);
+            p += at * f;
+            w += f;
+        }
+        (n.normalize_or_zero(), if w > 0.0 { p / w } else { centre })
+    }
+
+    /// What `dab(Grab)` took hold of, moved by this much since the start of the stroke.
+    pub fn pull(&mut self, by: Vec3) {
+        let held = std::mem::take(&mut self.held);
+        for (i, f) in &held { let from = self.before[self.slot[*i as usize] as usize].pos; self.place(*i, from + by * *f); }
+        self.grow(&held);
+        self.held = held;
+    }
+
+    /// Smooth everything the mask leaves free, once.
+    pub fn relax(&mut self, strength: f32) {
+        let touched: Vec<(u32, f32)> = (0..self.pos.len() as u32).filter(|i| self.mask[*i as usize] < 1.0).map(|i| (i, 1.0 - self.mask[i as usize])).collect();
+        let next: Vec<Vec3> = touched.par_iter().with_min_len(512).map(|(i, f)| {
+            let (l, p) = (of(&self.neighbours, *i), self.pos[*i as usize]);
+            if l.is_empty() { p } else { p + (l.iter().map(|j| self.pos[*j as usize]).sum::<Vec3>() / l.len() as f32 - p) * (f * strength) }
+        }).collect();
+        for ((i, _), p) in touched.iter().zip(next) { self.keep(*i); self.place(*i, p); }
+        self.grow(&touched);
     }
 
     pub fn set_masks(&mut self, f: impl Fn(f32) -> f32) {
@@ -356,9 +411,18 @@ impl Sculpt {
         }
     }
 
+    /// Every mask at once, given in the order of the original mesh.
+    pub fn give_masks(&mut self, m: &[f32]) {
+        for i in 0..self.pos.len() as u32 {
+            let m = m.get(self.order[i as usize] as usize).copied().unwrap_or(0.0);
+            if m != self.mask[i as usize] { self.keep(i); self.mask[i as usize] = m; self.stale.push(i); }
+        }
+    }
+
     /// End of the stroke: what is needed to undo it.
     pub fn finish(&mut self) -> Vec<Before> {
         for b in &self.before { self.slot[b.index as usize] = u32::MAX; }
+        self.held.clear();
         let b = std::mem::take(&mut self.before);
         self.refit(&b);
         b
@@ -512,5 +576,65 @@ mod tests {
         s.show(Some((p, tri, 5.0)), false);
         s.show(None, false);
         assert!(s.zone.iter().all(|z| *z == FAR));
+    }
+
+    #[test]
+    fn flattened_filled_and_pulled() {
+        let (_, mut s) = ball();
+        let o = Vec3::new(90.0, -20.0, 75.0);
+        let c = o + Vec3::Y * s.hit(o, Vec3::Y, false).unwrap().0;
+        // How far from flat the middle of the region is.
+        let bumps = |s: &Sculpt| { let l: Vec<f32> = s.pos.iter().filter(|p| p.distance(c) < 5.0).map(|p| p.y).collect(); let m = l.iter().sum::<f32>() / l.len() as f32; (l.iter().map(|y| (y - m).abs()).fold(0.0, f32::max), m) };
+        let start = bumps(&s);
+        for _ in 0..40 { s.dab(Brush::Flatten, Reach::Ball(c), 10.0, 1.0, 0.6, false); s.flush(); }
+        assert!(bumps(&s).0 < 0.9 * start.0, "{:?} {:?}", bumps(&s), start);
+        let step = s.finish(); s.swap(&step); s.flush();
+        for _ in 0..10 { let c = o + Vec3::Y * s.hit(o, Vec3::Y, false).unwrap().0; s.dab(Brush::Clay, Reach::Ball(c), 10.0, 0.7, 1.0, false); s.flush(); }
+        // Added: towards the outside (-Y here).
+        assert!(bumps(&s).1 < start.1 - 0.5);
+        let step = s.finish(); s.swap(&step); s.flush();
+        s.dab(Brush::Grab, Reach::Ball(c), 10.0, 1.0, 1.0, false);
+        s.pull(Vec3::NEG_Y * 4.0);
+        s.pull(Vec3::NEG_Y * 2.0);
+        let up = c.y - s.hit(o, Vec3::Y, false).map(|h| o.y + h.0).unwrap();
+        assert!((up - 2.0).abs() < 0.05, "{up}");
+        let step = s.finish(); s.swap(&step);
+        assert!((bumps(&s).1 - start.1).abs() < 1e-5);
+    }
+
+    /// Against strokes made by Blender itself: STROKES=<folder> cargo test -- --ignored (see essais/vue_3d/blender_pinceaux.py).
+    #[test]
+    #[ignore]
+    fn same_as_blender() {
+        let dir = std::env::var("STROKES").unwrap();
+        let read = |n: &str| -> Vec<f32> { std::fs::read(format!("{dir}/{n}")).unwrap().chunks(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect() };
+        let points = |n: &str| -> Vec<Vec3> { read(n).chunks(3).map(Vec3::from_slice).collect() };
+        let v = points("v.bin");
+        let t: Vec<[u32; 3]> = std::fs::read(format!("{dir}/t.bin")).unwrap().chunks(12).map(|b| [0, 4, 8].map(|k| u32::from_le_bytes(b[k..k + 4].try_into().unwrap()))).collect();
+        let mm = read("mm.bin")[0];
+        for (name, brush, invert, line) in [("flatten1", Brush::Flatten, false, false), ("contrast1", Brush::Flatten, true, false), ("flatten_line", Brush::Flatten, false, true), ("clay_line", Brush::Clay, false, true), ("clay_back", Brush::Clay, true, true), ("grab", Brush::Grab, false, false)] {
+            let want = points(&format!("{name}.co"));
+            let mut s = Sculpt::new(&v, &t);
+            let r = 50.0 * mm;
+            // Seen from the front: right = +X, up = +Z.
+            let at = |s: &Sculpt, x: f32, y: f32| { let o = Vec3::new(x * mm, -100.0, y * mm); s.hit(o, Vec3::Y, !brush.follows()).map(|h| o + Vec3::Y * h.0).unwrap() };
+            let mut x = if line { -60.0 } else { 20.0 };
+            let end = if line { 60.0 } else { 20.0 };
+            // Blender's first dab of these brushes does nothing: it has no direction yet.
+            if line { x += 4.0; }
+            while x <= end + 1e-3 {
+                let c = at(&s, x, 10.0);
+                s.dab(brush, Reach::Ball(c), r, brush.strength(), 1.0, invert); // a stroke given as a list: one dab per place, no spacing correction
+                if brush == Brush::Grab { s.pull(Vec3::new(30.0 * mm, 0.0, 20.0 * mm)); }
+                s.flush();
+                x += 4.0;
+            }
+            let (mut worst, mut ours, mut theirs) = (0.0f32, 0.0f32, 0.0f32);
+            for (k, i) in s.order.iter().enumerate() {
+                let (a, b, o) = (s.pos[k], want[*i as usize], v[*i as usize]);
+                worst = worst.max(a.distance(b)); ours = ours.max(a.distance(o)); theirs = theirs.max(b.distance(o));
+            }
+            eprintln!("{name}: {ours:.4} mm here, {theirs:.4} in Blender, worst gap {worst:.4}");
+        }
     }
 }

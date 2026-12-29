@@ -81,6 +81,7 @@ dependencies = [
  "plan",
  "png",
  "pollster",
+ "rayon",
  "services",
 ]
 

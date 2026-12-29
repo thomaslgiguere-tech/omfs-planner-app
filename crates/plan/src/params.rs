@@ -34,6 +34,8 @@ pub const CUT_BONE_ALPHA: f64 = 0.45;
 pub const GUIDE_THICKNESS: f64 = 3.0;
 /// Smoothing passes on the outside face only of an extracted guide.
 pub const GUIDE_SMOOTH: usize = 10;
+/// Strength of the one pass that smooths all that is not protected.
+pub const POLISH_STRENGTH: f32 = 0.5;
 /// mm gap between bone and guide (fit)
 pub const GUIDE_CLEARANCE: f64 = 0.1;
 /// deg, "linked flat faces": stops at the rim of the guide

@@ -49,12 +49,14 @@ type Chosen = Box<dyn FnOnce(&mut App, Vec<PathBuf>) + Send>;
 /// The object under the brushes: strokes are undone one by one, then the whole becomes one step.
 /// Or the zone being painted on an object whose shape is never touched.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Paint { Crowns }
+pub enum Paint { Crowns, Guide, Area }
 impl Paint {
-    pub fn color(self) -> [f32; 4] { match self { Paint::Crowns => [1.0, 0.45, 0.1, 1.0] } }
-    fn label(self) -> &'static str { match self { Paint::Crowns => "Peindre les couronnes" } }
-    fn get(self, c: &Case, id: Id) -> Zones { match self { Paint::Crowns => plan::registration::of(c, id).crowns } }
-    fn set(self, c: &mut Case, id: Id, z: Zones) { match self { Paint::Crowns => plan::registration::of_mut(c, id).crowns = z } }
+    pub fn color(self) -> [f32; 4] { match self { Paint::Crowns => [1.0, 0.45, 0.1, 1.0], Paint::Guide => [0.2, 0.75, 0.55, 1.0], Paint::Area => [0.65, 0.35, 0.95, 1.0] } }
+    fn label(self) -> &'static str { match self { Paint::Crowns => "Peindre les couronnes", Paint::Guide => "Peindre la zone du guide", Paint::Area => "Peindre la zone à modifier" } }
+    /// A part is painted as it is under its sleeves and holes.
+    fn mesh(self, o: &Object) -> &Shape { if self == Paint::Area { plan::parts::base(o) } else { &o.mesh } }
+    fn get(self, c: &Case, id: Id) -> Zones { match self { Paint::Crowns => plan::registration::of(c, id).crowns, Paint::Guide => plan::guide::zone(c, id), Paint::Area => plan::guide::area_of(c, id) } }
+    fn set(self, c: &mut Case, id: Id, z: Zones) { match self { Paint::Crowns => plan::registration::of_mut(c, id).crowns = z, Paint::Guide => { c.guide.source = Some(id); plan::guide::set_zone(c, id, z) }, Paint::Area => plan::guide::set_area(c, id, z) } }
 }
 
 pub struct Session { pub id: Id, pub paint: Option<Paint>, pub sculpt: Sculpt, pub gpu: GpuMesh, pub undo: Vec<Vec<Before>>, pub redo: Vec<Vec<Before>>, pub epoch: u64 }
@@ -108,7 +110,7 @@ pub struct App {
     pub brush: Option<Brush>,
     pub session: Option<Session>,
     pub brush_radius: f32,
-    pub strength: [f32; 3],
+    pub strength: [f32; 6],
     pub surface_reach: bool,
     pub resize: Option<Dial>,
     pub zone: Option<Zone>,
@@ -143,7 +145,7 @@ impl App {
             selected: None, grab: None, drag: None, pointer: Vec2::ZERO, wheel_rest: 0.0, ended: None, coasting: false, mods: Modifiers::NONE, tool: Tool::None,
             open: [Section::Case, Section::Objects, Section::View].into(), active: Section::Case,
             show: Show { slices: true, planes_3d: [false; 3], landmarks: false, wire: false, table: true, handles: false }, decor: Decor::default(),
-            brush: None, session: None, brush_radius: 25.0, strength: [Brush::Smooth, Brush::Inflate, Brush::Mask].map(Brush::strength), surface_reach: false, resize: None, zone: None,
+            brush: None, session: None, brush_radius: 25.0, strength: Brush::ALL.map(Brush::strength), surface_reach: false, resize: None, zone: None,
             job: None, chosen: channel(), notes: vec![], check, engine: None, isolated: None, ui: Default::default(), waiting: files, remote: Default::default(), dropped_test: vec![], title: String::new(), off: services::system::settings().get("modules_off").list().iter().filter_map(|j| plan::json::Data::load(j).ok()).collect(),
         }
     }
@@ -317,7 +319,9 @@ impl App {
         // Under its texts and holes: they are done again on the new shape.
         let m = plan::parts::base(o);
         let mut sculpt = Sculpt::new(&m.verts, &m.tris);
-        if o.zones.0.len() == m.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| o.zones.0[*i as usize]).collect(); }
+        // The face made to fit the patient is protected without having to think of it.
+        let mask = if o.zones.0.len() == m.verts.len() { o.zones.clone() } else if matches!(o.role, plan::case::Role::Guide | plan::case::Role::Splint) { plan::guide::intrados(self.case(), o.id).unwrap_or_default() } else { Zones::default() };
+        if mask.0.len() == m.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| mask.0[*i as usize]).collect(); }
         let gpu = self.gpu.upload_sculpt(&sculpt);
         self.session = Some(Session { id: o.id, paint: None, sculpt, gpu, undo: vec![], redo: vec![], epoch: 0 });
     }
@@ -328,9 +332,10 @@ impl App {
         self.end_sculpt();
         if !self.case().get(id).is_some_and(|o| o.visible) { self.now("Montrer", |c| { c.get_mut(id).ok_or("objet introuvable")?.visible = true; Ok(()) }); }
         let Some(o) = self.case().get(id) else { return };
-        let mut sculpt = Sculpt::new(&o.mesh.verts, &o.mesh.tris);
+        let m = what.mesh(o);
+        let mut sculpt = Sculpt::new(&m.verts, &m.tris);
         let z = what.get(self.case(), id);
-        if z.0.len() == o.mesh.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| z.0[*i as usize]).collect(); }
+        if z.0.len() == m.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| z.0[*i as usize]).collect(); }
         let gpu = self.gpu.upload_sculpt(&sculpt);
         self.tool = Tool::None;
         self.selected = Some(id);
@@ -350,7 +355,7 @@ impl App {
         if s.undo.is_empty() { return; }
         let Some(o) = self.case().get(s.id) else { return };
         if let Some(what) = s.paint {
-            let mut mask = vec![0.0; o.mesh.verts.len()];
+            let mut mask = vec![0.0; what.mesh(o).verts.len()];
             for (new, old) in s.sculpt.order.iter().enumerate() { mask[*old as usize] = s.sculpt.mask[new]; }
             let _ = self.editor.edit(what.label(), |c| { what.set(c, s.id, Zones(Arc::new(mask))); Ok(()) });
             return;
@@ -363,8 +368,10 @@ impl App {
         let tris = m.tris.clone();
         let done = self.editor.edit("Sculpter", |c| {
             let o = c.get_mut(s.id).unwrap();
-            o.zones = if mask.iter().any(|m| *m > 0.0) { Zones(Arc::new(mask)) } else { Zones::default() };
-            if !same { plan::parts::set_base(c, s.id, Shape::from(kernel::Mesh::new(verts, tris)))?; }
+            // No protection left on a guide: that was chosen, and is kept.
+            let chosen = matches!(o.role, plan::case::Role::Guide | plan::case::Role::Splint);
+            o.zones = if chosen || mask.iter().any(|m| *m > 0.0) { Zones(Arc::new(mask)) } else { Zones::default() };
+            if !same { plan::guide::by_hand(c, s.id); plan::parts::set_base(c, s.id, Shape::from(kernel::Mesh::new(verts, tris)))?; }
             Ok(())
         });
         if let Err(e) = done { self.warn(format!("Sculpture non gardée : {e}")); }
@@ -373,6 +380,30 @@ impl App {
     pub fn set_masks(&mut self, f: impl Fn(f32) -> f32) {
         let Some(s) = &mut self.session else { return };
         s.sculpt.set_masks(f);
+        self.step_sculpt();
+    }
+
+    /// The mask or the painted zone of the object in hand, changed as a whole.
+    pub fn change_mask(&mut self, f: impl FnOnce(&kernel::Mesh, &Zones) -> Zones) {
+        let Some(s) = &self.session else { return };
+        let Some(o) = self.case().get(s.id) else { return };
+        let m = if s.paint.is_none_or(|p| p == Paint::Area) { plan::parts::base(o) } else { &o.mesh }.clone();
+        let mut mask = vec![0.0; m.verts.len()];
+        for (new, old) in s.sculpt.order.iter().enumerate() { mask[*old as usize] = s.sculpt.mask[new]; }
+        // The strokes not yet kept count: the shape is the one on the screen.
+        let mut verts = m.verts.clone();
+        for (new, old) in s.sculpt.order.iter().enumerate() { verts[*old as usize] = s.sculpt.pos[new]; }
+        let z = if verts == m.verts { f(&m, &Zones(Arc::new(mask))) } else { f(&kernel::Mesh::new(verts, m.tris.clone()), &Zones(Arc::new(mask))) };
+        self.session.as_mut().unwrap().sculpt.give_masks(&z.0);
+        self.step_sculpt();
+    }
+    pub fn polish(&mut self) {
+        let Some(s) = &mut self.session else { return };
+        s.sculpt.relax(plan::params::POLISH_STRENGTH);
+        self.step_sculpt();
+    }
+    fn step_sculpt(&mut self) {
+        let Some(s) = &mut self.session else { return };
         let step = s.sculpt.finish();
         if !step.is_empty() { s.undo.push(step); s.redo.clear(); s.epoch += 1; }
         self.redraw();

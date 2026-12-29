@@ -49,6 +49,9 @@ record! {
         pub source: Option<Id> = None,
         pub zone: Zones = Zones::default(),
         pub zone_on: Option<Id> = None,
+        /// The part of a printed piece to erase, refine, smooth or separate (on the piece before its steps).
+        pub area: Zones = Zones::default(),
+        pub area_on: Option<Id> = None,
         /// The object being modified.
         pub target: Option<Id> = None,
         pub gap: f64 = GUIDE_CLEARANCE,
@@ -94,17 +97,17 @@ pub fn forget(case: &mut Case, id: Id) {
     g.bars.retain(|x| x.part != id);
     g.sites.retain(|x| x.part != id);
     for s in &mut g.sites { if s.cap == Some(id) { (s.cap, s.male, s.arm) = (None, false, None); } if s.rest.is_some_and(|r| r.0 == id) { s.rest = None; } }
-    for o in [&mut g.source, &mut g.target, &mut g.zone_on, &mut g.pins.cap] { if *o == Some(id) { *o = None; } }
+    for o in [&mut g.source, &mut g.target, &mut g.zone_on, &mut g.area_on, &mut g.pins.cap] { if *o == Some(id) { *o = None; } }
 }
 
 // --- The object being modified
 
 pub fn is_part(case: &Case, o: &Object) -> bool { parts::can_carry(o) && !o.role.locked() && o.movement.is_none() && !(o.role == Role::Scan && case.registrations.iter().any(|r| r.scan == o.id)) }
-/// Chosen in the workshop, else the selected object, else the only guide.
+/// The selected object, else the last one worked on, else the only guide.
 pub fn target(case: &Case, selected: Option<Id>) -> Option<Id> {
     let ok = |id: Option<Id>| case.at(id).filter(|o| is_part(case, o)).map(|o| o.id);
     let only = || { let mut l = case.of_role(Role::Guide).filter(|o| is_part(case, o)); let a = l.next()?; l.next().is_none().then_some(a.id) };
-    ok(case.guide.target).or_else(|| ok(selected).filter(|i| case.get(*i).is_some_and(|o| o.role != Role::Scan))).or_else(only)
+    ok(selected).or_else(|| ok(case.guide.target)).or_else(only)
 }
 
 /// Anatomy is never changed: a free copy of it is.
@@ -125,6 +128,8 @@ pub fn source(case: &Case) -> Option<Id> {
 }
 pub fn zone(case: &Case, id: Id) -> Zones { if case.guide.zone_on == Some(id) { case.guide.zone.clone() } else { Zones::default() } }
 pub fn set_zone(case: &mut Case, id: Id, z: Zones) { (case.guide.zone_on, case.guide.zone) = (Some(id), z); }
+pub fn area_of(case: &Case, id: Id) -> Zones { if case.guide.area_on == Some(id) { case.guide.area.clone() } else { Zones::default() } }
+pub fn set_area(case: &mut Case, id: Id, z: Zones) { (case.guide.area_on, case.guide.area) = (Some(id), z); }
 
 choices! { pub enum Change { Grow = "Agrandir", Shrink = "Réduire", Smooth = "Lisser le bord", Invert = "Inverser", Clear = "Effacer" } }
 
@@ -214,15 +219,15 @@ pub fn remesh(case: &mut Case, id: Id, p: &Progress) -> Result<String, String> {
     Ok(format!("Maillage refait : {n} triangles, fermé"))
 }
 
-// --- The painted zone of a part: what brushes leave alone, or what the buttons below change
+// --- A painted area of a part, and what is done to it
 
 choices! { pub enum Patch { Erase = "Effacer et combler", Densify = "Densifier", Smooth = "Lisser", Separate = "Séparer" } }
 
 pub fn patch(case: &mut Case, id: Id, how: Patch) -> Result<String, String> {
     let o = case.get(id).ok_or("Pièce introuvable")?;
     if !parts::can_carry(o) { return Err(format!("« {} » est protégé : faites-en une copie", o.name)); }
-    let (m, z) = (parts::base(o).clone(), o.zones.clone());
-    if z.0.len() != m.verts.len() { return Err("Peignez d'abord la zone avec le pinceau Masque".into()); }
+    let (m, z) = (parts::base(o).clone(), area_of(case, id));
+    if z.0.len() != m.verts.len() { return Err("Peignez d'abord la zone à modifier".into()); }
     let on = |i: u32| z.0[i as usize] > LEVEL;
     let new = match how {
         Patch::Erase => topology::erase_fill(&m, on, ERASE_FILL_EDGE_FACTOR as f32, ERASE_FILL_SMOOTH_ITERATIONS)?,
@@ -240,20 +245,16 @@ pub fn patch(case: &mut Case, id: Id, how: Patch) -> Result<String, String> {
     };
     let grew = new.tris.len() != m.tris.len();
     parts::set_base(case, id, new)?;
-    if how == Patch::Smooth { case.get_mut(id).unwrap().zones = z; }
+    set_area(case, id, if how == Patch::Smooth { z } else { Zones::default() });
     by_hand(case, id);
     Ok(if grew { format!("{} : {} triangles", how.label(), parts::base(case.get(id).unwrap()).tris.len()) } else { String::new() })
 }
 
-/// One face up to its sharp folds, added to the mask or taken from it.
-pub fn mask_facet(case: &mut Case, id: Id, tri: u32, add: bool) -> Result<(), String> {
-    let angle = case.guide.sharp as f32;
-    let o = case.get_mut(id).ok_or("Pièce introuvable")?;
-    let m = parts::base(o).clone();
-    let mut z = if o.zones.0.len() == m.verts.len() { o.zones.0.to_vec() } else { vec![0.0; m.verts.len()] };
-    for t in topology::facet(&m, tri, angle) { for i in m.tris[t as usize] { z[i as usize] = if add { 1.0 } else { 0.0 }; } }
-    o.zones = if z.iter().any(|x| *x > 0.0) { Zones(Arc::new(z)) } else { Zones::default() };
-    Ok(())
+/// One face up to its sharp folds, added to a zone or taken from it.
+pub fn with_facet(m: &Mesh, z: &Zones, tri: u32, angle: f64, add: bool) -> Zones {
+    let mut v = if z.0.len() == m.verts.len() { z.0.to_vec() } else { vec![0.0; m.verts.len()] };
+    for t in topology::facet(m, tri, angle as f32) { for i in m.tris[t as usize] { v[i as usize] = if add { 1.0 } else { 0.0 }; } }
+    if v.iter().any(|x| *x > 0.0) { Zones(Arc::new(v)) } else { Zones::default() }
 }
 
 /// The face that fits the patient, wholly protected: closer than 1 mm to a bone, teeth or a scan, or the inside face of a shell.
@@ -726,9 +727,9 @@ mod tests {
     fn a_painted_part_erased_densified_and_separated() {
         let (mut e, _, g) = guided();
         let v = closed(&e, g);
-        let paint = |c: &mut Case, f: &dyn Fn(Vec3) -> bool| { let o = c.get_mut(g).unwrap(); let z = o.mesh.verts.iter().map(|p| if f(*p) { 1.0 } else { 0.0 }).collect(); o.zones = Zones(Arc::new(z)); };
+        let paint = |c: &mut Case, f: &dyn Fn(Vec3) -> bool| { let z = parts::base(c.get(g).unwrap()).verts.iter().map(|p| if f(*p) { 1.0 } else { 0.0 }).collect(); set_area(c, g, Zones(Arc::new(z))); };
         e.edit("Densifier", |c| { paint(c, &|p| p.y < -7.0 && p.x > 0.0); patch(c, g, Patch::Densify) }).unwrap();
-        assert!((closed(&e, g) - v).abs() < 0.5 && e.case.get(g).unwrap().zones.0.is_empty());
+        assert!((closed(&e, g) - v).abs() < 0.5 && e.case.guide.area.0.is_empty());
         assert!(shell(&e.case, g).unwrap().sculpted);
         e.edit("Effacer", |c| { paint(c, &|p| p.y < -7.0 && p.x.abs() < 5.0 && (p.z + 80.0).abs() < 5.0); patch(c, g, Patch::Erase) }).unwrap();
         closed(&e, g);

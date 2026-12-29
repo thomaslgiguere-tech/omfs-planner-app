@@ -132,14 +132,15 @@ pub static ALL: &[Command] = commands! {
     "splint_solid" "Solidifier" "" |c, p, _| splint::solidify(c, p);
     "wire_hole" "Trou pour fil" "object, at [x,y,z]" |c, _, a| { let id = a.object(c, "object")?; splint::wire_hole(c, id, a.point("at")?) };
     "splint_relief" "Alléger pour l'ouverture" "object" |c, p, a| { let id = a.object(c, "object")?; splint::relieve(c, id, p) };
-    "guide_zone" "Peindre la zone du guide" "object (os), at [x,y,z], radius mm, off (effacer)" |c, _, a| {
+    "guide_zone" "Peindre la zone du guide" "object (os, ou pièce si area), at [x,y,z], radius mm, off (effacer), area (vrai : la zone à modifier d'une pièce)" |c, _, a| {
         let (id, at, r) = (a.object(c, "object")?, a.point("at")?, a.num("radius")?);
         let o = c.get(id).unwrap();
-        let mut z = guide::zone(c, id).0.to_vec();
-        z.resize(o.mesh.verts.len(), 0.0);
-        for (z, p) in z.iter_mut().zip(&o.mesh.verts) { if o.world(*p).distance(at) < r { *z = if a.flag("off") { 0.0 } else { 1.0 }; } }
-        c.guide.source = Some(id);
-        guide::set_zone(c, id, crate::case::Zones(z.into()));
+        let (m, area) = (parts::base(o).clone(), a.flag("area"));
+        let mut z = if area { guide::area_of(c, id) } else { guide::zone(c, id) }.0.to_vec();
+        z.resize(m.verts.len(), 0.0);
+        for (z, p) in z.iter_mut().zip(&m.verts) { if o.world(*p).distance(at) < r { *z = if a.flag("off") { 0.0 } else { 1.0 }; } }
+        let z = crate::case::Zones(z.into());
+        if area { guide::set_area(c, id, z); } else { c.guide.source = Some(id); guide::set_zone(c, id, z); }
         Ok(String::new())
     };
     "guide_zone_change" "Modifier la zone du guide" "how (Grow, Shrink, Smooth, Invert, Clear)" |c, _, a| { let id = guide::source(c).ok_or("Choisissez l'os")?; let z = guide::changed(&c.get(id).unwrap().mesh, &guide::zone(c, id), a.get("how")?); guide::set_zone(c, id, z); Ok(String::new()) };
@@ -159,10 +160,9 @@ pub static ALL: &[Command] = commands! {
     "pin_arm" "Bras depuis la chape" "n, object (chape), at, normal, model" |c, _, a| { let id = a.object(c, "object")?; pins::set_arm(c, a.num("n")? as u32, a.flag("model"), id, a.point("at")?, a.point("normal")?) };
     "pin_rest" "Appui osseux" "object (os), at" |c, _, a| { let id = a.object(c, "object")?; pins::set_rest(c, id, a.point("at")?) };
     "guide_remove" "Retirer un élément du guide" "what (Screw, Sleeve, Hole, Trim, Bar, Edge, Pin, ModelPin), n" |c, _, a| { guide::remove(c, a.get("what")?, a.num("n")? as u32); Ok(String::new()) };
-    "mask_facet" "Masquer une face" "object, tri, off" |c, _, a| { let id = a.object(c, "object")?; guide::mask_facet(c, id, a.num("tri")? as u32, !a.flag("off"))?; Ok(String::new()) };
     "mask_change" "Modifier le masque" "object, how (Grow, Shrink, Smooth, Invert, Clear)" |c, _, a| { let id = a.object(c, "object")?; let o = c.get_mut(id).unwrap(); o.zones = guide::changed(parts::base(o), &o.zones, a.get("how")?); Ok(String::new()) };
     "mask_intrados" "Protéger l'intrados" "object" |c, _, a| { let id = a.object(c, "object")?; let z = guide::intrados(c, id).ok_or("Aucune surface près d'un os, de dents ou d'un scan")?; c.get_mut(id).unwrap().zones = z; Ok(String::new()) };
-    "patch" "Modifier la zone masquée" "object, how (Erase, Densify, Smooth, Separate)" |c, _, a| { let id = a.object(c, "object")?; guide::patch(c, id, a.get("how")?) };
+    "patch" "Modifier la zone peinte d'une pièce" "object, how (Erase, Densify, Smooth, Separate)" |c, _, a| { let id = a.object(c, "object")?; guide::patch(c, id, a.get("how")?) };
     "copy" "Copie modifiable" "object" |c, _, a| { let id = a.object(c, "object")?; guide::copy(c, id)?; Ok(String::new()) };
     "text" "Écrire sur une pièce" "object, a [x,y,z], b [x,y,z], normal [x,y,z] ; réglages dans writing.next" |c, _, a| { let id = a.object(c, "object")?; let t = c.writing.next.clone(); parts::write(c, id, a.point("a")?, a.point("b")?, a.point("normal")?, &t) };
     "part_step_delete" "Retirer une étape d'une pièce" "object, step" |c, _, a| { let id = a.object(c, "object")?; parts::remove(c, id, a.num("step")? as u32)?; Ok(String::new()) };

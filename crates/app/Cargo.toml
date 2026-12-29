@@ -9,6 +9,7 @@ name = "omfs-planner"
 path = "src/main.rs"
 
 [dependencies]
+rayon.workspace = true
 kernel = { path = "../kernel" }
 plan = { path = "../plan" }
 services = { path = "../services" }

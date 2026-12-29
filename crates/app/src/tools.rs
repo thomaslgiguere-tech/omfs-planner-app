@@ -27,14 +27,27 @@ pub enum Tool {
     Wire,
     /// A text on a part: its first click, then its second.
     Text(Id, Option<(DVec3, DVec3)>),
+    /// The guide workshop. A screw: in, then out. A sleeve slides along a screw under the mouse.
+    Screw(Option<DVec3>),
+    Sleeve,
+    Fixation,
+    Irrigation(Option<DVec3>),
+    Trim,
+    Bar(Option<(DVec3, DVec3)>),
+    /// A pin's receiving part: the guide clicked, then it follows the mouse in the plane of the cut.
+    Female(Option<Id>),
+    /// `true`: between the printed models.
+    Arm(bool),
+    Rest,
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Spot { Cover(usize), Curve(usize), Spring(usize, bool), Pair(Id, usize, bool), Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool) }
+pub enum Spot { Cover(usize), Curve(usize), Spring(usize, bool), Pair(Id, usize, bool), Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool), Screw(usize, bool), Sleeve(u32), Pin(u32, bool) }
 
 impl Tool {
     pub fn takes_slices(&self) -> bool { matches!(self, Tool::Landmark(_)) }
-    pub fn needs_surface(&self) -> bool { true }
+    pub fn needs_surface(&self) -> bool { !matches!(self, Tool::Sleeve | Tool::Trim | Tool::Female(Some(_))) }
+    pub fn workshop(&self) -> bool { matches!(self, Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest) }
 }
 
 /// The surface a click means for the tool in hand.
@@ -50,6 +63,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
         Tool::Cover | Tool::Curve => app.pick_where(ray, |o| crate::splints::can_aim(app, o.id)),
         Tool::Wire => { let id = plan::splint::current(app.case(), app.selected)?.id; app.pick_where(ray, |o| o.id == id) }
         Tool::Text(id, _) => app.pick_where(ray, |o| o.id == *id),
+        t if t.workshop() => crate::workshop::aim(app, p),
         _ => app.pick(p),
     }
 }
@@ -63,6 +77,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
         Spot::Spring(_, upper) => { let o = &app.case().occlusion; let id = if *upper { o.upper? } else { o.lower? }; app.pick_where(ray, |x| x.id == id) }
         Spot::Pair(scan, _, teeth) => { let id = if *teeth { registration::partners(app.case(), *scan).0? } else { *scan }; app.pick_where(ray, |o| o.id == id) }
         Spot::Cover(_) | Spot::Curve(_) => app.pick_where(ray, |o| crate::splints::can_aim(app, o.id)),
+        Spot::Screw(..) | Spot::Sleeve(_) | Spot::Pin(..) => crate::workshop::aim_spot(app, s, p),
         _ => app.pick(p),
     }
 }
@@ -70,6 +85,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
 pub fn click(app: &mut App, h: Hit) {
     match app.tool.clone() {
         Tool::None | Tool::Cuts => {}
+        Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest => crate::workshop::click(app, h),
         Tool::Cover | Tool::Curve | Tool::Wire | Tool::Text(..) => crate::splints::click(app, h),
         Tool::Spring(key) => if app.now("Ressort", |c| occlusion::click(c, &key, h.at)).is_some() && occlusion::starts(app.case(), &key) {
             // This one is whole: the next named one still missing, or done.
@@ -100,6 +116,7 @@ pub fn click_slice(app: &mut App, _plane: usize, at: kernel::glam::Vec3) {
 }
 
 pub fn stop(app: &mut App) {
+    if crate::workshop::back(app) { return app.redraw(); }
     app.tool = match app.tool { Tool::Measure(Some(_)) => Tool::Measure(None), _ => Tool::None };
     app.redraw();
 }
@@ -110,6 +127,7 @@ pub fn finish(app: &mut App) {
     app.redraw();
 }
 pub fn back(app: &mut App) {
+    if crate::workshop::back(app) { return app.redraw(); }
     match app.tool.clone() {
         Tool::Cut(k) => { app.now("Retirer un point", |c| { ortho::unclick(c, k); Ok(()) }); }
         Tool::Measure(Some(_)) => app.tool = Tool::Measure(None),
@@ -125,6 +143,7 @@ pub fn prompt(app: &App) -> Option<String> {
     let c = app.case();
     Some(match &app.tool {
         Tool::None => return None,
+        t if t.workshop() => return crate::workshop::prompt(app),
         Tool::Cover => "Points de couverture : cliquez jusqu'où la gouttière descend, sur les deux arcades   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
         Tool::Curve => "Courbe d'arcade : cliquez les cuspides d'un bout à l'autre   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
         Tool::Wire => "Trous pour fil : cliquez dans le débord vers la joue   ·   Retour : enlever le dernier   ·   Échap : terminer".into(),
@@ -139,6 +158,7 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Cut(k) if k.split() => format!("{} : points orange vers l'arrière, jusqu'au cortex lingual   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
         Tool::Cut(k) => format!("{} : cliquez les points de la coupe, de face   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
         Tool::Pair(id) => { let n = registration::of(c, *id).pairs.len(); if registration::starts(c, *id) { format!("Paire {} : cliquez un point sur {}   ·   Retour : enlever le dernier   ·   Échap : terminer", n + 1, c.get(*id)?.name) } else { format!("Paire {n} : cliquez le même point sur {}", c.at(registration::partners(c, *id).0)?.name) } }
+        t @ (Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest) => format!("{t:?}"),
         Tool::Stop(s) => format!("Stop postérieur {} : cliquez la jonction ptérygo-maxillaire   ·   Échap : plus tard", ["droit", "gauche"][*s]),
     })
 }
@@ -154,6 +174,7 @@ pub fn spot_name(c: &Case, s: &Spot) -> Option<String> {
         Spot::Cover(_) => "Point de couverture".into(),
         Spot::Curve(_) => "Point de la courbe".into(),
         Spot::Pair(_, i, _) => format!("Paire {}", i + 1),
+        Spot::Screw(..) | Spot::Sleeve(_) | Spot::Pin(..) => return crate::workshop::spot_name(c, s),
     })
 }
 
@@ -163,6 +184,7 @@ pub fn move_spot(app: &mut App, s: &Spot, h: Hit) {
         let cut = |c: &mut Case, k: Kind| c.ortho.cuts.iter().position(|x| x.kind == k);
         match s {
             Spot::Cover(_) | Spot::Curve(_) => crate::splints::drag(c, &s, h),
+            Spot::Screw(..) | Spot::Sleeve(_) | Spot::Pin(..) => crate::workshop::drag(c, &s, h),
             Spot::Spring(i, upper) => {
                 let o = &c.occlusion;
                 let Some(q) = c.at(if upper { o.upper } else { o.lower }).map(|x| x.pose.inverse().transform_point3(h.at)) else { return };

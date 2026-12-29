@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub struct Ui {
     pub bite: crate::bite::Ui,
     pub splint: crate::splints::Ui,
+    pub shop: crate::workshop::Ui,
     /// Scan whose distance map is shown.
     pub map: Option<Id>,
     map_kept: Option<(u64, Id, Vec<(Arc<Mesh>, [f32; 4])>)>,
@@ -22,6 +23,7 @@ pub struct Ui {
 pub fn decor(app: &App, d: &mut Decor) {
     crate::bite::decor(app, d);
     crate::splints::decor(app, d);
+    crate::workshop::decor(app, d);
     let case = app.case();
     if app.active == Section::Registration {
         for r in &case.registrations {
@@ -47,6 +49,7 @@ pub fn panels(app: &mut App, ui: &mut Panel) {
     section(app, ui, Section::Occlusion, "Assise de l'occlusion", crate::bite::panel);
     section(app, ui, Section::Splint, "Splint et chape", crate::splints::splint);
     section(app, ui, Section::Text, "Texte (gravure ou relief)", crate::splints::text);
+    section(app, ui, Section::Guide, "Mode création (guide)", crate::workshop::panel);
 }
 
 /// Decimal commas; full stops stay.
@@ -143,4 +146,4 @@ pub fn look_at(app: &mut App, id: Id) {
 
 pub fn new_case(_app: &mut App, _ui: &mut Panel) {}
 pub fn soft(_app: &mut App, _ui: &mut Panel) {}
-pub fn guide_follows(_app: &mut App, _ui: &mut Panel, _segment: Id) {}
+pub fn guide_follows(app: &mut App, ui: &mut Panel, segment: Id) { crate::workshop::follows(app, ui, segment); }

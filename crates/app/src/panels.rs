@@ -160,6 +160,7 @@ fn bottom(app: &mut App, ui: &mut Panel) {
         let p: egui::Pos2 = app.pointer.to_array().into();
         let slice = app.panes[..3].iter().any(|q| q.rect.is_some_and(|r| r.contains(p)));
         let t = if app.grab.is_some() { "X Y Z : axe   ·   chiffres : valeur exacte   ·   Shift : précis   ·   Ctrl : par crans   ·   clic ou Entrée : accepter   ·   Échap : annuler" }
+            else if app.brush == Some(kernel::sculpt::Brush::Mask) && !slice && app.ui.more.shop.pick != crate::workshop::Pick::Brush { if app.ui.more.shop.pick == crate::workshop::Pick::Lasso { "Glisser : entourer la zone   ·   Ctrl : enlever   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : terminer" } else { "Cliquer : prendre la face jusqu'à ses arêtes vives   ·   Ctrl : enlever   ·   glisser ou deux doigts : tourner   ·   Échap : terminer" } }
             else if app.session.as_ref().is_some_and(|s| s.paint.is_some()) && !slice { "Glisser : peindre   ·   Ctrl : effacer   ·   F : taille   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : terminer" }
             else if app.brush.is_some() && !slice { "Glisser : sculpter   ·   Shift : lisser   ·   Ctrl : inverser   ·   F : taille   ·   Shift + F : force   ·   W : maillage   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : ranger le pinceau" }
             else if slice { "Molette ou deux doigts : coupe suivante   ·   glisser : viseur   ·   glisser à droite : contraste   ·   gauche + droite : défiler   ·   Ctrl + molette : zoom   ·   bouton du milieu : déplacer" }
@@ -231,7 +232,7 @@ fn ceph_table(case: &Case, ui: &mut Panel, id: &str) {
 
 fn ask(app: &mut App, ctx: &egui::Context) {
     let Some(path) = app.ui.ask_open.clone() else { return };
-    egui::Window::new("Le cas ouvert a des changements non enregistrés").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| ui.horizontal(|ui| {
+    egui::Window::new("Changements non enregistrés").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| ui.horizontal(|ui| {
         if ui.button("Enregistrer d'abord").clicked() { app.ui.ask_open = None; app.save(false); }
         if ui.button("Ouvrir sans enregistrer").clicked() { app.ui.ask_open = None; app.open_now(path); }
         if ui.button("Rester ici").clicked() { app.ui.ask_open = None; }

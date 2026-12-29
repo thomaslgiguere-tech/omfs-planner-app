@@ -100,10 +100,19 @@ pub fn remeshed(m: &Mesh, cell: f64) -> Result<Mesh, String> {
         .filter(|d| m.crossings(p, d.normalize()).iter().filter(|c| c.0 > 0.0).map(|(_, t)| if m.cross(*t).dot(**d) > 0.0 { 1 } else { -1 }).sum::<i32>() > 0).count() >= 2;
     let s = Manifold::from_sdf(|x, y, z| { let p = DVec3::new(x, y, z).as_vec3(); let d = m.nearest(p).distance as f64; if inside(p) { d } else { -d } }, (lo.to_array(), hi.to_array()), cell, 0.0, -1.0);
     s.status().map_err(|e| format!("maillage refait impossible ({e:?})"))?;
-    let out = Solid { m: s, patches: vec![] };
+    // Slivers of the grid melted, then crumbs and hidden bubbles left by the folds taken out.
+    let out = Solid { m: s.simplify(cell * REMESH_TOLERANCE), patches: vec![] };
     if out.is_empty() { return Err("il ne resterait rien".into()); }
-    Ok(out.finish()?.mesh)
+    let whole = out.finish()?.mesh;
+    let all = crate::topology::pieces(&whole);
+    if all.len() < 2 { return Ok(whole); }
+    let most = all.iter().map(|m| m.volume()).fold(0.0, f64::max);
+    let mut kept = Mesh::new(vec![], vec![]);
+    for m in all.iter().filter(|m| m.volume() > most * 0.01) { let n = kept.verts.len() as u32; kept = Mesh::new([&kept.verts[..], &m.verts[..]].concat(), kept.tris.iter().copied().chain(m.tris.iter().map(|t| t.map(|i| i + n))).collect()); }
+    Ok(kept)
 }
+/// How far simplifying may move the surface, as a part of the cell.
+const REMESH_TOLERANCE: f64 = 0.03;
 
 /// Flat polygons (outer counter-clockwise, holes clockwise) to triangles, numbered over all points in order.
 pub fn triangulate(polygons: &[Vec<[f64; 2]>]) -> Vec<Tri> { manifold3d::triangulate_polygons(polygons, -1.0).unwrap_or_default() }

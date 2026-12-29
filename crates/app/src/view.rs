@@ -4,6 +4,7 @@ use crate::camera::{Axis, Camera};
 use crate::gpu::{Draw, FEATURES, Frame, Line, Look, NO_CLIP, Target};
 use crate::grab::{Grab, Grabbed, Kind, words};
 use crate::tools::{self, Hit, Spot, Tool};
+use crate::workshop::Pick;
 use eframe::egui::{self, Align2, Color32, Event, FontId, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton as B, Pos2, Rect, Sense, Stroke, TouchPhase, pos2, vec2};
 use eframe::egui_wgpu::wgpu;
 use kernel::glam::{Affine3A, DAffine3, DQuat, Mat4, Quat, Vec2, Vec3};
@@ -40,7 +41,11 @@ pub enum Drag {
     Scroll(usize, f32),
     SlicePan(usize),
     /// `left`: distance still to travel before the next dab, in points.
-    Stroke { brush: Brush, invert: bool, radius: f32, last: Vec2, left: f32 },
+    /// `held`: the place Grab took hold of.
+    Stroke { brush: Brush, invert: bool, radius: f32, last: Vec2, left: f32, held: Option<Vec3> },
+    /// A loop drawn around a zone, a line drawn across a part.
+    Lasso(Vec<Vec2>),
+    Line(Vec2),
 }
 
 /// What can be moved by hand now: whom, pivot, axes, and whether it may slide.
@@ -93,7 +98,7 @@ impl App {
         let (t, _) = self.sculpt_hit(ray, false)?;
         if let Some(h) = self.pick_where(ray, |o| o.id != id && o.color[3] > 0.99) && ((h.at.as_vec3() - ray.0).dot(ray.1)) < t { return None; }
         let brush = if m.shift && self.session.as_ref()?.paint.is_none() { Brush::Smooth } else { brush };
-        let mut s = Drag::Stroke { brush, invert: m.ctrl && brush != Brush::Smooth, radius: self.brush_mm(ray.0 + ray.1 * t), last: p, left: 0.0 };
+        let mut s = Drag::Stroke { brush, invert: m.ctrl && !matches!(brush, Brush::Smooth | Brush::Grab), radius: self.brush_mm(ray.0 + ray.1 * t), last: p, left: 0.0, held: None };
         self.stroke_to(&mut s, p);
         Some(s)
     }
@@ -118,13 +123,13 @@ impl App {
     /// Find the region the brush would touch, exactly as a dab does, and show it on the surface.
     fn aim(&mut self) {
         let before = self.zone.take();
-        if let (Some(brush), Some(r)) = (self.active_brush(), self.panes[3].rect) {
+        if let (Some(brush), Some(r)) = (self.active_brush().filter(|b| *b != Brush::Mask || self.ui.more.shop.pick == Pick::Brush), self.panes[3].rect) {
             let p = self.resize.as_ref().map_or(self.pointer - v(r.min), |d| d.centre);
             let size = size_of(r);
             let ray = self.cam.ray(p, size);
             let stroke = if let Some(Drag::Stroke { radius, .. }) = self.drag { Some(radius) } else { None };
             let free = stroke.is_some() || (self.drag.is_none() && p.cmpge(Vec2::ZERO).all() && p.cmplt(size).all());
-            let at_start = stroke.is_some() && brush != Brush::Smooth;
+            let at_start = stroke.is_some() && !brush.follows();
             if free && let Some((t, tri)) = self.sculpt_hit(ray, at_start) {
                 let radius = stroke.unwrap_or_else(|| self.brush_mm(ray.0 + ray.1 * t));
                 let inv = pose(self.case().get(self.session.as_ref().unwrap().id).unwrap()).inverse();
@@ -147,7 +152,7 @@ impl App {
         let mut l = Look { mode: [0.0, 0.0, self.show.wire as u8 as f32, 0.0], ..Default::default() };
         if let Some(p) = self.session.as_ref().filter(|s| s.id == id).and_then(|s| s.paint) { l.paint = p.color(); }
         if let (Some(z), Some(b)) = (self.zone.filter(|_| self.session.as_ref().is_some_and(|s| s.id == id)), self.active_brush()) {
-            let [r, g, bl] = match b { Brush::Smooth => [0.25, 0.60, 1.0], Brush::Inflate => [1.0, 0.42, 0.20], Brush::Mask => [0.15, 0.15, 0.20] };
+            let [r, g, bl] = match b { Brush::Smooth => [0.25, 0.60, 1.0], Brush::Inflate => [1.0, 0.42, 0.20], Brush::Mask => [0.15, 0.15, 0.20], Brush::Flatten => [0.95, 0.85, 0.25], Brush::Clay => [0.35, 0.85, 0.40], Brush::Grab => [0.75, 0.45, 1.0] };
             l.ball = z.centre.extend(z.radius).into();
             l.tint = [r, g, bl, self.strength[b as usize]];
             if l.paint[3] > 0.0 { l.tint = [l.paint[0], l.paint[1], l.paint[2], 0.5]; }
@@ -158,10 +163,29 @@ impl App {
 
     /// Dabs at regular steps along the mouse path, each one on the surface.
     fn stroke_to(&mut self, s: &mut Drag, p: Vec2) {
-        let Drag::Stroke { brush, invert, radius, last, left } = s else { return };
+        let Drag::Stroke { brush, invert, radius, last, left, held } = s else { return };
         let size = self.view_size();
         let step = (2.0 * self.brush_radius * brush.spacing()).max(0.5);
         let strength = self.strength[*brush as usize];
+        if *brush == Brush::Grab {
+            let ray = self.cam.ray(p, size);
+            let Some(inv) = self.session.as_ref().and_then(|s| self.case().get(s.id)).map(|o| pose(o).inverse()) else { return };
+            if let Some(from) = *held {
+                // The surface follows the mouse in the plane of the screen, at its own depth.
+                let n = self.cam.back();
+                let to = ray.0 + ray.1 * ((from - ray.0).dot(n) / ray.1.dot(n));
+                self.session.as_mut().unwrap().sculpt.pull(inv.transform_vector3(to - from));
+            } else if let Some((t, tri)) = self.sculpt_hit(ray, true) {
+                let at = ray.0 + ray.1 * t;
+                *held = Some(at);
+                let q = inv.transform_point3(at);
+                self.session.as_mut().unwrap().sculpt.dab(Brush::Grab, if self.surface_reach { Reach::Surface(q, tri) } else { Reach::Ball(q) }, *radius, strength, 1.0, false);
+            }
+            *last = p;
+            if let Some(s) = &mut self.session { s.epoch += 1; }
+            self.redraw();
+            return;
+        }
         let (way, length) = (p - *last, (p - *last).length());
         let mut at = *left;
         while at <= length {
@@ -172,7 +196,7 @@ impl App {
             let (o, d) = (inv.transform_point3(o), inv.transform_vector3(d));
             let sculpt = &mut self.session.as_mut().unwrap().sculpt;
             // Blender aims Inflate and Mask at the surface as it was when the stroke began, Smooth at the present one.
-            if let Some((t, tri)) = sculpt.hit(o, d, *brush != Brush::Smooth) { sculpt.dab(*brush, if self.surface_reach { Reach::Surface(o + d * t, tri) } else { Reach::Ball(o + d * t) }, *radius, strength, brush.overlap(), *invert); }
+            if let Some((t, tri)) = sculpt.hit(o, d, !brush.follows()) { sculpt.dab(*brush, if self.surface_reach { Reach::Surface(o + d * t, tri) } else { Reach::Ball(o + d * t) }, *radius, strength, brush.overlap(), *invert); }
             at += step;
         }
         *left = at - length;
@@ -481,6 +505,12 @@ impl App {
         if self.resize.is_some() { self.end_resize(button == B::Primary); return; }
         if k == 3 {
             self.anim = None;
+            let pick = self.ui.more.shop.pick;
+            if button == B::Primary && self.brush == Some(Brush::Mask) && !m.shift && pick != Pick::Brush {
+                self.drag = Some(if pick == Pick::Lasso { Drag::Lasso(vec![p]) } else { Drag::Press { from: p, shift: false } });
+                return;
+            }
+            if button == B::Primary && self.tool == Tool::Trim { self.drag = Some(Drag::Line(p)); return; }
             if button == B::Primary && let Some(s) = self.stroke_at(p, m) { self.drag = Some(s); return; }
             self.drag = match button {
                 B::Primary => match self.handle_at(p) {
@@ -519,9 +549,16 @@ impl App {
                     if let Some(s) = &mut self.session { let step = s.sculpt.finish(); if !step.is_empty() { s.undo.push(step); s.redo.clear(); } }
                     self.redraw();
                 }
+                Some(Drag::Lasso(l)) => crate::workshop::lasso(self, &l, !self.mods.ctrl),
+                Some(Drag::Line(from)) => { let to = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min)); crate::workshop::cut_along(self, from, to); }
                 Some(Drag::Spot(_)) => { self.editor.release(); self.redraw(); }
                 Some(Drag::Press { from, shift }) => {
-                    if self.tool == Tool::Cuts { crate::bite::click_cut(self, from); }
+                    if self.brush == Some(Brush::Mask) && self.ui.more.shop.pick == Pick::Facet {
+                        let ray = self.cam.ray(from, self.view_size());
+                        if let Some((_, tri)) = self.sculpt_hit(ray, false) { crate::workshop::mask_face(self, tri, !self.mods.ctrl); }
+                    }
+                    else if self.tool == Tool::Cuts { crate::bite::click_cut(self, from); }
+                    else if crate::workshop::free(&self.tool) { crate::workshop::click_free(self, from); }
                     else if self.tool != Tool::None {
                         if let Some(h) = tools::aim(self, from) { tools::click(self, h); } else if self.tool.needs_surface() { self.warn("Cliquez sur une surface visible"); }
                     } else if self.brush.is_none() {
@@ -546,6 +583,7 @@ impl App {
             return;
         }
         if self.tool == Tool::Cuts && self.drag.is_none() { crate::bite::hover(self, p); }
+        if crate::workshop::free(&self.tool) && self.drag.is_none() { crate::workshop::hover(self, p); }
         if self.tool != Tool::None || !self.decor.spots.is_empty() { self.panes[3].dirty = true; }
         if let Some(Drag::Press { from, shift }) = self.drag && (p - from).length() > CLICK_MOVE {
             self.drag = Some(if shift { Drag::Pan } else { Drag::Orbit { from, start: self.cam } });
@@ -571,6 +609,8 @@ impl App {
                 self.apply_grab(m.ctrl);
             },
             Some(Drag::Press { .. }) => {}
+            Some(Drag::Lasso(mut l)) => { if l.last().is_none_or(|q| q.distance(p) > 3.0) { l.push(p); self.drag = Some(Drag::Lasso(l)); } self.ctx.request_repaint(); }
+            Some(Drag::Line(_)) => self.ctx.request_repaint(),
             Some(Drag::Spot(s)) => if let Some(h) = tools::aim_for(self, &s, p) { tools::move_spot(self, &s, h); },
             Some(mut s @ Drag::Stroke { .. }) => { self.stroke_to(&mut s, p); self.drag = Some(s); }
         }
@@ -751,8 +791,14 @@ impl App {
                 if i < 3 { paint.arrow(points[0], points[1] - points[0], Stroke::new(3.0, c)); } else { paint.add(egui::Shape::line(points, Stroke::new(2.5, c))); }
             }
         }
-        if let Some(b) = self.brush {
-            let color = match b { Brush::Smooth => Color32::from_rgb(120, 200, 255), Brush::Inflate => Color32::from_rgb(255, 150, 110), Brush::Mask => Color32::from_gray(230) };
+        let line = Stroke::new(1.5, Color32::from_rgb(255, 235, 120));
+        match &self.drag {
+            Some(Drag::Lasso(l)) => { let mut l: Vec<Pos2> = l.iter().map(|p| at(*p)).collect(); if let Some(f) = l.first().copied() { l.push(f); } paint.add(egui::Shape::line(l, line)); }
+            Some(Drag::Line(a)) => { paint.line_segment([at(*a), at(self.pointer - v(r.min))], line); }
+            _ => {}
+        }
+        if let Some(b) = self.brush.filter(|b| *b != Brush::Mask || self.ui.more.shop.pick == Pick::Brush) {
+            let color = match b { Brush::Smooth => Color32::from_rgb(120, 200, 255), Brush::Inflate => Color32::from_rgb(255, 150, 110), Brush::Mask => Color32::from_gray(230), Brush::Flatten => Color32::from_rgb(240, 220, 90), Brush::Clay => Color32::from_rgb(120, 225, 130), Brush::Grab => Color32::from_rgb(200, 150, 255) };
             let label = |c: Pos2, t: String| { paint.text(c + vec2(1.0, 1.0), Align2::CENTER_CENTER, &t, FontId::proportional(17.0), Color32::BLACK); paint.text(c, Align2::CENTER_CENTER, t, FontId::proportional(17.0), Color32::WHITE); };
             if let Some(d) = &self.resize {
                 let c = at(d.centre);

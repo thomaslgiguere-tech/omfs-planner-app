@@ -13,6 +13,7 @@ mod remote;
 mod tools;
 mod view;
 mod widgets;
+mod workshop;
 
 use eframe::egui;
 
