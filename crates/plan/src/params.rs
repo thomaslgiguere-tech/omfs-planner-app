@@ -64,6 +64,8 @@ pub const ERASE_FILL_EDGE_FACTOR: f64 = 1.5;
 pub const ERASE_FILL_REFINE_STEPS: usize = 6;
 /// Erase & Fill: membrane smoothing of the patch (its rim never moves)
 pub const ERASE_FILL_SMOOTH_ITERATIONS: usize = 200;
+/// mm³: loose slivers under this are left out of a printed part (a cube of 0.1 mm)
+pub const PART_DUST_VOLUME: f64 = 0.001;
 /// mm: guide vertices closer than this to the bone are the intrados (protected when polishing)
 pub const GUIDE_PROTECT_DISTANCE: f64 = 1.0;
 /// deg, "zones by sharp angle": faces folded more than this start a new zone (case1 cap: 20 splits intrados / outside, 30 merges them)

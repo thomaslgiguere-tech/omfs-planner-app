@@ -77,7 +77,19 @@ pub fn made(part: &Part) -> Result<(Shape, Vec<Step>), String> {
     let surface = l.iter().any(|x| x.on && x.kind == Kind::Text).then(|| s.mesh());
     let s = done(s, &mut l, &[Kind::Text, Kind::Cut, Kind::Edge, Kind::Hole], &surface)?;
     if s.volume() < 1e-6 { return Err("il ne resterait rien de la pièce".into()); }
-    Ok((s.finish()?.mesh.into(), l))
+    let mesh = s.finish()?.mesh;
+    Ok((swept(&mesh).unwrap_or(mesh).into(), l))
+}
+
+/// Where two surfaces nearly coincide, a Boolean leaves loose slivers without volume, too small to be printed: they
+/// would count as pieces of their own.
+fn swept(m: &Mesh) -> Option<Mesh> {
+    let (ids, n) = kernel::topology::components(m.verts.len(), &m.tris);
+    if n < 2 { return None; }
+    let mut volume = vec![0.0f64; n];
+    for (t, k) in ids.iter().enumerate() { let [a, b, c] = m.corners(t as u32).map(|p| (p - m.min).as_dvec3()); volume[*k as usize] += a.dot(b.cross(c)) / 6.0; }
+    let keep: Vec<bool> = volume.iter().map(|v| v.abs() > PART_DUST_VOLUME).collect();
+    (keep.contains(&true) && keep.contains(&false)).then(|| m.part(|t| keep[ids[t as usize] as usize]).0)
 }
 
 pub fn refresh(case: &mut Case, id: Id) -> Result<(), String> {
