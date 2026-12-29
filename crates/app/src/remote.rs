@@ -20,8 +20,10 @@ pub struct Remote {
     script: std::collections::VecDeque<Vec<Event>>,
     played: Option<Reply>,
     pub calls_seen: usize,
+    /// Every text in the window and its middle, for the scripted tests to press buttons by name.
+    words: Vec<(String, Pos2)>,
 }
-impl Default for Remote { fn default() -> Self { Self { server: None, calls: channel(), waiting: None, picture: None, gestures: false, script: Default::default(), played: None, calls_seen: 0 } } }
+impl Default for Remote { fn default() -> Self { Self { server: None, calls: channel(), waiting: None, picture: None, gestures: false, script: Default::default(), played: None, calls_seen: 0, words: vec![] } } }
 
 fn tool(name: &str, what: &str, props: &[(&str, &str, &str)]) -> Json {
     let p = props.iter().map(|(n, t, d)| (n.to_string(), if t.is_empty() { Json::obj([("description", Json::str(*d))]) } else { Json::obj([("type", Json::str(*t)), ("description", Json::str(*d))]) })).collect();
@@ -40,7 +42,7 @@ fn tools(gestures: bool) -> Json {
         tool("save", "Enregistre le cas.", &[("path", "string", "chemin .omfs")]),
         tool("export", "Écrit un objet en STL, à sa place dans le patient.", &[("object", "", "nom ou numéro"), ("path", "string", "chemin .stl")]),
     ];
-    if gestures { l.push(tool("gesture", "Essais : joue des gestes de souris et de clavier dans la fenêtre.", &[("events", "array", "[{move:[x,y]},{down:left},{up:left},{click:[x,y]},{drag:[x,y,x2,y2]},{key:G},{text:5},{wheel:[x,y]},{drop:chemin}]")])); }
+    if gestures { l.push(tool("words", "Essais : les textes visibles et leur place.", &[])); l.push(tool("gesture", "Essais : joue des gestes de souris et de clavier dans la fenêtre.", &[("events", "array", "[{move:[x,y]},{down:left},{up:left},{click:[x,y]},{drag:[x,y,x2,y2]},{key:G},{text:5},{wheel:[x,y]},{drop:chemin}]")])); }
     Json::Arr(l)
 }
 
@@ -112,6 +114,7 @@ impl App {
                 std::fs::write(a.get("path").text().ok_or("path attendu")?, plan::parts::stl(self.case().get(id).unwrap())).map_err(|e| e.to_string())?;
                 return Ok(Some("Écrit".into()));
             }
+            "words" if self.remote.gestures => { let _ = c.reply.send(Ok(Answer::Text(Json::Arr(self.remote.words.iter().map(|(t, p)| Json::Arr(vec![Json::str(t.as_str()), Json::Num(p.x as f64), Json::Num(p.y as f64)])).collect()).write()))); }
             "gesture" if self.remote.gestures => { self.script(a.get("events").list())?; self.remote.played = Some(c.reply); }
             t => return Err(format!("Outil inconnu : {t}")),
         }
@@ -204,6 +207,20 @@ impl App {
         }
         self.ctx.request_repaint();
         Ok(())
+    }
+
+    /// Called at the end of each frame.
+    pub fn see_words(&mut self) {
+        if !self.remote.gestures { return; }
+        fn read(s: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, Pos2)>) {
+            match s {
+                egui::Shape::Vec(l) => l.iter().for_each(|s| read(s, clip, out)),
+                egui::Shape::Text(t) => { let c = t.visual_bounding_rect().center(); if clip.contains(c) { out.push((t.galley.text().into(), c)); } }
+                _ => {}
+            }
+        }
+        let layers: Vec<_> = self.ctx.memory(|m| m.layer_ids().collect());
+        self.remote.words = self.ctx.graphics(|g| { let mut l = vec![]; for id in layers { if let Some(p) = g.get(id) { p.all_entries().for_each(|s| read(&s.shape, s.clip_rect, &mut l)); } } l });
     }
 
     /// Called before each frame.

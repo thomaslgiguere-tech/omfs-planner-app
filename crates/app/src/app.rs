@@ -473,6 +473,7 @@ impl eframe::App for App {
         crate::panels::all(self, ui);
         if self.seen != (self.editor.version, self.job.is_some()) { self.seen = (self.editor.version, self.job.is_some()); self.redraw(); }
         self.central(ui);
+        self.see_words();
         // Surfaces nobody has looked at for a while leave the graphics card.
         let f = self.frame;
         if f % 600 == 0 { self.meshes.retain(|_, m| m.1 + 600 > f); }
