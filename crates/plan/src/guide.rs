@@ -155,6 +155,9 @@ pub fn extract(case: &mut Case, p: &Progress) -> Result<String, String> {
     let (o, z) = (case.get(id).unwrap(), zone(case, id));
     if z.0.len() != o.mesh.verts.len() { return Err("Peignez d'abord la zone du guide sur l'os".into()); }
     p.say("Extraction de la zone");
+    // One row in, as Blender's extraction does: the guide stops just inside what was painted, never past it.
+    let z = changed(&o.mesh, &z, Change::Shrink);
+    if z.0.is_empty() { return Err("Zone trop petite : peignez une surface plus grande".into()); }
     // Only the neighbourhood of the zone: the bone can be large.
     let near = changed(&o.mesh, &z, Change::Grow).0;
     let (m, from) = o.mesh.part(|t| o.mesh.tris[t as usize].iter().any(|i| near[*i as usize] > 0.0));
@@ -608,7 +611,10 @@ mod tests {
         // 0.10 mm off the bone, 3 mm thick, outwards.
         assert!((m.max.y + 5.1).abs() < 1e-3 && (m.min.y + 8.1).abs() < 0.02, "{} {}", m.max.y, m.min.y);
         let v = closed(&e, g);
-        assert!((v / (28.0 * 24.0 * 3.0) - 1.0).abs() < 0.12, "{v}");
+        // It stops just inside the paint (28 x 24 mm), within a row of this coarse mesh (2 mm at most).
+        let (x, z) = ((m.max.x - m.min.x) as f64, (m.max.z - m.min.z) as f64);
+        assert!((24.0..28.0).contains(&x) && (20.0..24.0).contains(&z), "{x} {z}");
+        assert!((v / (x * z * 3.0) - 1.0).abs() < 0.12, "{v}");
         e.edit("Épaissir", |c| reshape(c, g, |s| s.thickness = 5.0)).unwrap();
         assert!((closed(&e, g) / v - 5.0 / 3.0).abs() < 0.05);
         let z = intrados(&e.case, g).unwrap();
