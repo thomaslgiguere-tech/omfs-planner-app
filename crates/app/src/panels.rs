@@ -173,7 +173,7 @@ fn bottom(app: &mut App, ui: &mut Panel) {
 /// Messages, the plan's numbers over the view, the question before leaving a case.
 fn floating(app: &mut App, ctx: &egui::Context) {
     app.notes.retain(|n| n.at.elapsed().as_secs() < if n.bad { 14 } else { 6 });
-    let Some(view) = app.panes[3].rect else { return };
+    let Some(view) = app.panes[3].rect.filter(|_| app.snap.to.is_none()) else { return };
     if !app.notes.is_empty() {
         egui::Area::new(egui::Id::unique("messages")).fixed_pos(view.center_bottom() - vec2(0.0, 14.0)).pivot(Align2::CENTER_BOTTOM).interactable(false).show(ctx, |ui| {
             ui.set_max_width(view.width() * 0.7);
@@ -386,6 +386,7 @@ fn analyses(app: &mut App, ui: &mut Panel) {
         });
     });
     if u != app.ui.section { app.ui.section = u; app.redraw(); }
+    if ui.button("Enregistrer l'image de la vue…").on_hover_text("PNG avec la légende de la coupe et l'échelle ; aussi sans coupe").clicked() { app.snapshot(); }
 
     boxed(ui, "Mesures", |ui| {
         let on = matches!(app.tool, Tool::Measure(_));

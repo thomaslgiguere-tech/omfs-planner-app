@@ -783,6 +783,12 @@ impl App {
         let r = self.panes[3].rect.unwrap();
         let paint = ui.painter().with_clip_rect(r);
         let at = |p: Vec2| r.min + egui::Vec2::from(p.to_array());
+        crate::snapshot::draw(self, &paint, r);
+        if self.snap.to.is_some() {
+            // A picture: what was measured and named, no helper.
+            for l in &self.decor.labels { if let Some(p) = self.cam.project(l.0.as_vec3(), self.view_size()) { text(&paint, at(p) + vec2(6.0, -6.0), Align2::LEFT_BOTTOM, &l.1, 13.0, l.2); } }
+            return;
+        }
         let hot = if self.grab.is_none() { self.handle_at(self.pointer - v(r.min)) } else { None };
         if self.grab.as_ref().is_none_or(|g| !g.modal) {
             for (i, line) in self.handles() {

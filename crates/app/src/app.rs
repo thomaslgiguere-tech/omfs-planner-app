@@ -115,6 +115,7 @@ pub struct App {
     pub resize: Option<Dial>,
     pub zone: Option<Zone>,
     pub job: Option<Job>,
+    pub snap: crate::snapshot::Snap,
     pub chosen: (Sender<(Chosen, Vec<PathBuf>)>, Receiver<(Chosen, Vec<PathBuf>)>),
     pub notes: Vec<Note>,
     check: Receiver<Vec<String>>,
@@ -146,7 +147,7 @@ impl App {
             open: [Section::Case, Section::Objects, Section::View].into(), active: Section::Case,
             show: Show { slices: true, planes_3d: [false; 3], landmarks: false, wire: false, table: true, handles: false }, decor: Decor::default(),
             brush: None, session: None, brush_radius: 25.0, strength: Brush::ALL.map(Brush::strength), surface_reach: false, resize: None, zone: None,
-            job: None, chosen: channel(), notes: vec![], check, engine: None, isolated: None, ui: Default::default(), waiting: files, remote: Default::default(), dropped_test: vec![], title: String::new(), off: services::system::settings().get("modules_off").list().iter().filter_map(|j| plan::json::Data::load(j).ok()).collect(),
+            job: None, snap: Default::default(), chosen: channel(), notes: vec![], check, engine: None, isolated: None, ui: Default::default(), waiting: files, remote: Default::default(), dropped_test: vec![], title: String::new(), off: services::system::settings().get("modules_off").list().iter().filter_map(|j| plan::json::Data::load(j).ok()).collect(),
         }
     }
 
@@ -453,6 +454,7 @@ impl eframe::App for App {
         dropped.append(&mut self.dropped_test);
         if !dropped.is_empty() { self.take_files(dropped); }
         self.sync_scan();
+        self.take_snapshot();
         crate::begin::before_frame(self);
         crate::bite::before_frame(self);
         crate::splints::before_frame(self);

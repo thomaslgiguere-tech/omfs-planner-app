@@ -3,6 +3,7 @@
 mod app;
 mod begin;
 mod bite;
+mod snapshot;
 mod splints;
 mod camera;
 mod decor;

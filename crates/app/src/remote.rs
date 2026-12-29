@@ -91,6 +91,7 @@ impl App {
                 self.run(label, act);
                 self.remote.waiting = Some(c.reply);
             }
+            "snapshot" => self.snapshot_to(a.get("path").text().ok_or("path manque")?.into()),
             "undo" => { self.undo(*a.get("redo") == Json::Bool(true)); return Ok(Some(self.notes.last().map_or("Rien à annuler".into(), |n| n.text.clone()))); }
             "view" => {
                 if a.get("what").text() == Some("3d") { let _ = c.reply.send(Ok(Answer::Image(self.picture_3d([1400, 1000])))); return Ok(None); }
