@@ -2,7 +2,7 @@
 use crate::case::{Action, Case, Id, Landmark, Measure, Object, Role};
 use crate::json::{Data, Json};
 use crate::ortho::Kind;
-use crate::{analysis, ceph, condyle, frame, genio, landmarks, movement, ortho, registration};
+use crate::{analysis, ceph, condyle, frame, genio, landmarks, movement, occlusion, ortho, registration, segments};
 use kernel::Progress;
 use kernel::glam::DVec3;
 
@@ -95,6 +95,27 @@ pub static ALL: &[Command] = commands! {
     "occlusion_block" "Mandibule en occlusion" "on" |c, _, a| condyle::put_in_occlusion(c, a.flag("on"));
     "hinge_axis" "Axe des condyles" "" |c, _, _| condyle::take_axis(c);
     "opening" "Ouverture" "angle °" |c, _, a| { condyle::set_opening(c, a.num("angle")?); Ok(String::new()) };
+    "occlusion_arches" "Arcades de l'occlusion" "upper, lower" |c, _, a| { let (u, l) = (a.object(c, "upper")?, a.object(c, "lower")?); occlusion::set_arch(c, true, Some(u)); occlusion::set_arch(c, false, Some(l)); Ok(String::new()) };
+    "occlusion_prepare" "Isoler et nettoyer les arcades" "" |c, _, _| occlusion::prepare(c);
+    "occlusion_rest" "Réafficher le reste" "" |c, _, _| { occlusion::show_rest(c); Ok(String::new()) };
+    "occlusion_borders" "Bords d'origine" "" |c, _, _| { occlusion::restore_borders(c); Ok(String::new()) };
+    "occlusion_flip" "Retourner et placer au-dessus" "" |c, _, _| { occlusion::flip_above(c)?; Ok(String::new()) };
+    "spring" "Ressort" "key (CR, CL, ML ou un numéro), upper [x,y,z], lower [x,y,z]" |c, _, a| { let k = a.text("key")?; c.occlusion.springs.retain(|s| s.key != k); occlusion::click(c, k, a.point("upper")?)?; occlusion::click(c, k, a.point("lower")?)?; Ok(String::new()) };
+    "spring_delete" "Supprimer un ressort" "key" |c, _, a| { let k = a.text("key")?; c.occlusion.springs.retain(|s| s.key != k); Ok(String::new()) };
+    "seat" "Asseoir l'occlusion" "from_here" |c, p, a| occlusion::seat(c, a.flag("from_here"), &mut vec![], p);
+    "seat_start" "Position de départ" "" |c, _, _| { occlusion::back_to_start(c); Ok(String::new()) };
+    "overlap" "Chevauchement" "" |c, _, _| { let o = occlusion::overlap(c).ok_or("Choisissez les deux empreintes")?; Ok(format!("Antérieur {:.2} mm, postérieur {:.2} mm ; contact droit {:.0}, avant {:.0}, gauche {:.0} mm²", o.deepest[0], o.deepest[1], o.areas[0], o.areas[1], o.areas[2])) };
+    "teeth_cuts" "Traits entre les dents" "choose (numéros à cocher ou décocher, de 0, depuis la droite du patient)" |c, _, a| {
+        let s = segments::setup(c)?;
+        for k in a.0.get("choose").list().iter().filter_map(|j| j.num()) { segments::toggle(c, s.cuts.get(k as usize).ok_or("numéro de trait inconnu")?.s)?; }
+        Ok(s.cuts.iter().enumerate().map(|(i, k)| format!("{i} : {:.1} mm{}{}", k.s, if k.central { ", entre les centrales" } else { "" }, if c.occlusion.cuts.contains(&k.s) { ", choisi" } else { "" })).collect::<Vec<_>>().join(" ; "))
+    };
+    "arch_split" "Séparer les segments" "" |c, _, _| segments::split(c);
+    "arch_join" "Recoller les segments" "" |c, _, _| { segments::unsplit(c); Ok(String::new()) };
+    "segment_seat" "Asseoir un segment" "object, curve" |c, p, a| { let id = a.object(c, "object")?; segments::seat(c, id, a.flag("curve"), p) };
+    "segment_back" "Segment à sa position de départ" "object" |c, _, a| { let id = a.object(c, "object")?; segments::back(c, id); Ok(String::new()) };
+    "cuts_to_bone" "Reporter les traits sur l'os" "" |c, p, _| segments::carry(c, p);
+    "occlusion_validate" "Valider l'occlusion" "" |c, _, _| occlusion::validate(c);
     "intersection" "Volume commun" "a, b" |c, p, a| { let (x, y) = (a.object(c, "a")?, a.object(c, "b")?); analysis::intersection(c, x, y, p) };
 };
 

@@ -45,6 +45,8 @@ pub fn big(ui: &mut Ui, t: &str) -> egui::Response {
     ui.add_sized([w, 30.0], egui::Button::new(RichText::new(t).strong().color(Color32::WHITE)).fill(Color32::from_rgb(48, 98, 160)))
 }
 pub fn wide(ui: &mut Ui, t: impl Into<String>) -> egui::Response { let w = ui.available_width(); ui.add_sized([w, 24.0], egui::Button::new(t.into())) }
+/// A button that stays pressed.
+pub fn toggle(ui: &mut Ui, on: bool, t: impl Into<String>) -> egui::Response { ui.add(egui::Button::new(t.into()).selected(on)) }
 pub fn cross(ui: &mut Ui) -> egui::Response {
     let (r, a) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
     let (c, k) = (r.center(), if a.hovered() { BAD } else { DIM });

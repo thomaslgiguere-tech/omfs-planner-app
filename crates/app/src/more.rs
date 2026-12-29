@@ -12,12 +12,14 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub struct Ui {
+    pub bite: crate::bite::Ui,
     /// Scan whose distance map is shown.
     pub map: Option<Id>,
     map_kept: Option<(u64, Id, Vec<(Arc<Mesh>, [f32; 4])>)>,
 }
 
 pub fn decor(app: &App, d: &mut Decor) {
+    crate::bite::decor(app, d);
     let case = app.case();
     if app.active == Section::Registration {
         for r in &case.registrations {
@@ -38,9 +40,12 @@ pub fn decor(app: &App, d: &mut Decor) {
     }
 }
 
-pub fn panels(_app: &mut App, _ui: &mut Panel) {}
+pub fn panels(app: &mut App, ui: &mut Panel) {
+    use crate::panels::section;
+    section(app, ui, Section::Occlusion, "Assise de l'occlusion", crate::bite::panel);
+}
 
-fn comma(t: String) -> String { t.replace('.', ",") }
+pub fn comma(t: String) -> String { t.replace('.', ",") }
 
 pub fn registration(app: &mut App, ui: &mut Panel) {
     let scans: Vec<(Id, String)> = app.case().of_role(Role::Scan).map(|o| (o.id, o.name.clone())).collect();
@@ -66,7 +71,7 @@ fn one_scan(app: &mut App, ui: &mut Panel, id: Id) {
             ui.horizontal(|ui| {
                 if ui.button("Dents du CBCT d'origine").clicked() { app.now("Dents du CBCT d'origine", |c| registration::restore(c, t)); }
                 let seen = app.case().get(id).unwrap().visible;
-                if ui.selectable_label(seen, "Empreinte").on_hover_text("Montrer ou cacher l'empreinte mise de côté").clicked() { app.now("Montrer ou cacher", |c| { c.get_mut(id).unwrap().visible = !seen; Ok(()) }); }
+                if toggle(ui, seen, "Empreinte").on_hover_text("Montrer ou cacher l'empreinte mise de côté").clicked() { app.now("Montrer ou cacher", |c| { c.get_mut(id).unwrap().visible = !seen; Ok(()) }); }
             });
         }
         return;
@@ -78,7 +83,7 @@ fn one_scan(app: &mut App, ui: &mut Panel, id: Id) {
     let placing = app.tool == Tool::Pair(id);
     let full = r.pairs.iter().filter(|p| p.teeth.is_some()).count();
     ui.horizontal(|ui| {
-        if ui.selectable_label(placing, "Placer des paires").on_hover_text("Un point sur l'empreinte, puis le même sur les dents du CBCT. Au moins 3, bien écartés").clicked() {
+        if toggle(ui, placing, "Placer des paires").on_hover_text("Un point sur l'empreinte, puis le même sur les dents du CBCT. Au moins 3, bien écartés").clicked() {
             app.stop_brush();
             app.tool = if placing { Tool::None } else { Tool::Pair(id) };
             if !placing && let Some(t) = teeth { app.now("Montrer", |c| { for k in [id, t] { c.get_mut(k).unwrap().visible = true; } Ok(()) }); }
@@ -95,7 +100,7 @@ fn one_scan(app: &mut App, ui: &mut Panel, id: Id) {
     ui.label(RichText::new("2. Couronnes utilisées").strong());
     ui.horizontal(|ui| {
         if ui.add_enabled(free, plan_button("Proposer")).on_hover_text("Ce qui touche les couronnes du CBCT ; la gencive est écartée").clicked() { app.run("Proposer les couronnes", Box::new(move |c, _| registration::suggest(c, id))); }
-        if ui.selectable_label(app.painting(id, Paint::Crowns), "Retoucher au pinceau").on_hover_text("Glisser : ajouter. Ctrl : enlever, par exemple une restauration métallique").clicked() { app.paint(id, Paint::Crowns); }
+        if toggle(ui, app.painting(id, Paint::Crowns), "Retoucher au pinceau").on_hover_text("Glisser : ajouter. Ctrl : enlever, par exemple une restauration métallique").clicked() { app.paint(id, Paint::Crowns); }
     });
     let n = registration::count(&r.crowns);
     if n > 0 { help(ui, format!("{} points choisis", crate::panels::thousands(n))); }

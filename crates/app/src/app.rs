@@ -416,6 +416,7 @@ impl eframe::App for App {
         dropped.append(&mut self.dropped_test);
         if !dropped.is_empty() { self.take_files(dropped); }
         self.sync_scan();
+        crate::bite::before_frame(self);
         self.answer_calls();
         self.events(&ctx);
         if let Some((a, b, t)) = self.anim {

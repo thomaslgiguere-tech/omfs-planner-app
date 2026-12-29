@@ -273,7 +273,7 @@ impl App {
             let lift = if self.selected == Some(o.id) { 0.18 } else { 0.0 };
             let mut color = [0, 1, 2].map(|k| o.color[k] + (1.0 - o.color[k]) * lift).to_vec();
             color.push(o.color[3] * self.decor.faded.get(&o.id).copied().unwrap_or(1.0));
-            Some(((o.mesh.max - o.mesh.min).length(), Draw { mesh, pose: pose(o), color: color.try_into().unwrap(), look: self.look(o.id) }))
+            Some(((o.mesh.max - o.mesh.min).length(), Draw { mesh, pose: self.decor.poses.get(&o.id).map_or_else(|| pose(o), |p| Affine3A::from_mat4(p.as_affine3().into())), color: color.try_into().unwrap(), look: self.look(o.id) }))
         }).collect();
         for m in &self.decor.meshes {
             if let Some(g) = self.meshes.get(&(m.mesh.uid, 0)) {
@@ -346,6 +346,8 @@ impl App {
             let pivot = movement::world(self.case(), m).transform_point3(m.pivot).as_vec3();
             return Some(Movable { id: o.id, pivot, axes: [axes.x_axis, -axes.y_axis, axes.z_axis].map(|a| a.as_vec3()), slides: !m.preset.proximal() });
         }
+        let upper = self.ui.more.bite.adjust && self.active == Section::Occlusion && !self.case().occlusion.split();
+        if upper && let Some(o) = self.case().at(self.case().occlusion.upper).filter(|o| o.visible) { return Some(Movable { id: o.id, pivot: o.center().as_vec3(), axes: AXES, slides: true }); }
         if !self.show.handles { return None; }
         let o = self.object().filter(|o| !o.locked && o.visible && o.movement.is_none())?;
         Some(Movable { id: o.id, pivot: o.center().as_vec3(), axes: AXES, slides: true })
@@ -389,7 +391,7 @@ impl App {
         let o = self.case().get(id).unwrap();
         let name = o.name.clone();
         if o.movement.as_ref().is_some_and(|m| m.locked) { self.warn(format!("Le mouvement de {name} est verrouillé")); return; }
-        if o.locked && o.movement.is_none() { self.warn(format!("{name} est verrouillé : ouvrez son cadenas pour le déplacer")); return; }
+        if o.locked && o.movement.is_none() && !(self.ui.more.bite.adjust && self.active == Section::Occlusion && self.case().occlusion.upper == Some(id)) { self.warn(format!("{name} est verrouillé : ouvrez son cadenas pour le déplacer")); return; }
         if let Some((_, lead)) = tools::carried_by(self.case(), id) { self.warn(format!("{name} suit {lead} : bougez {lead}")); return; }
         if !slides && matches!(kind, Kind::Move(_)) { self.warn("Ce segment tourne seulement autour de son condyle"); return; }
         let start = if o.movement.is_some() { movement::current(o) } else { o.pose };
@@ -409,7 +411,9 @@ impl App {
         let (Grabbed::Object(id), start, c) = (g.what, g.start, g.pivot.as_dvec3());
         let q = DQuat::from_xyzw(q.x as f64, q.y as f64, q.z as f64, q.w as f64).normalize();
         let to = DAffine3::from_translation(t.as_dvec3() + c) * DAffine3::from_quat(q) * DAffine3::from_translation(-c) * start;
+        let seating = self.active == Section::Occlusion;
         self.slide("Déplacer", |case| {
+            if seating { plan::occlusion::hold_start(case, id); }
             if case.get(id).is_some_and(|o| o.movement.is_some()) { movement::set_world(case, id, to); }
             else if let Some(o) = case.get_mut(id) { o.pose = to; tools::moved_by_hand(case, id); }
         });
@@ -517,7 +521,8 @@ impl App {
                 }
                 Some(Drag::Spot(_)) => { self.editor.release(); self.redraw(); }
                 Some(Drag::Press { from, shift }) => {
-                    if self.tool != Tool::None {
+                    if self.tool == Tool::Cuts { crate::bite::click_cut(self, from); }
+                    else if self.tool != Tool::None {
                         if let Some(h) = tools::aim(self, from) { tools::click(self, h); } else if self.tool.needs_surface() { self.warn("Cliquez sur une surface visible"); }
                     } else if self.brush.is_none() {
                         // Like Blender: what is locked lets the click through.
@@ -540,6 +545,7 @@ impl App {
             if d.strength { self.strength[b as usize] = (1.0 - (r - DIAL.0) / (DIAL.1 - DIAL.0)).clamp(0.0, 1.0); } else { self.brush_radius = r.clamp(3.0, 400.0); }
             return;
         }
+        if self.tool == Tool::Cuts && self.drag.is_none() { crate::bite::hover(self, p); }
         if self.tool != Tool::None || !self.decor.spots.is_empty() { self.panes[3].dirty = true; }
         if let Some(Drag::Press { from, shift }) = self.drag && (p - from).length() > CLICK_MOVE {
             self.drag = Some(if shift { Drag::Pan } else { Drag::Orbit { from, start: self.cam } });

@@ -28,10 +28,12 @@ pub struct Decor {
     pub labels: Vec<(DVec3, String, Color32)>,
     /// Objects made see-through for the time being.
     pub faded: HashMap<Id, f32>,
+    /// Objects shown elsewhere than where they are, while a movement is played.
+    pub poses: HashMap<Id, DAffine3>,
     pub clip: [Vec4; 2],
     pub cache: Cache,
 }
-impl Default for Decor { fn default() -> Self { Self { meshes: vec![], deep: vec![], lines: vec![], spots: vec![], labels: vec![], faded: HashMap::new(), clip: NO_CLIP, cache: Cache::default() } } }
+impl Default for Decor { fn default() -> Self { Self { meshes: vec![], deep: vec![], lines: vec![], spots: vec![], labels: vec![], faded: HashMap::new(), poses: HashMap::new(), clip: NO_CLIP, cache: Cache::default() } } }
 
 static BALL: LazyLock<Arc<Mesh>> = LazyLock::new(|| Arc::new(kernel::shapes::sphere(Vec3::ZERO, 1.0, 10)));
 pub const GREEN: [f32; 4] = params::POINT_BALL_COLOUR;
@@ -46,7 +48,7 @@ fn quad(m: &DAffine3, half: f64) -> Mesh {
 }
 
 impl Decor {
-    fn clear(&mut self) { self.meshes.clear(); self.deep.clear(); self.lines.clear(); self.spots.clear(); self.labels.clear(); self.faded.clear(); self.clip = NO_CLIP; }
+    fn clear(&mut self) { self.meshes.clear(); self.deep.clear(); self.lines.clear(); self.spots.clear(); self.labels.clear(); self.faded.clear(); self.poses.clear(); self.clip = NO_CLIP; }
     pub fn show(&mut self, mesh: Arc<Mesh>, color: [f32; 4], flat: bool) { self.meshes.push(Extra { mesh, pose: Affine3A::IDENTITY, color, flat }); }
     pub fn ball(&mut self, at: DVec3, radius: f32, color: [f32; 4]) { self.meshes.push(Extra { mesh: BALL.clone(), pose: Affine3A::from_scale_rotation_translation(Vec3::splat(radius), Default::default(), at.as_vec3()), color, flat: false }); }
     pub fn spot(&mut self, what: Spot, at: DVec3, radius: f32, color: [f32; 4], label: String, moves: bool) { self.ball(at, radius, color); self.spots.push(Mark { what, at, radius, color, label, moves }); }

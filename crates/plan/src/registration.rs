@@ -87,6 +87,7 @@ pub fn click(case: &mut Case, scan: Id, at: DVec3) -> Result<(), String> {
 pub fn starts(case: &Case, scan: Id) -> bool { of(case, scan).pairs.last().is_none_or(|p| p.teeth.is_some()) }
 
 pub fn align(case: &mut Case, scan: Id) -> Result<String, String> {
+    if case.occlusion.upper == Some(scan) { crate::occlusion::back_to_start(case); }
     let pose = working(case, scan)?.pose;
     let full: Vec<(DVec3, DVec3)> = of(case, scan).pairs.iter().filter_map(|p| Some((pose.transform_point3(p.scan), p.teeth?))).collect();
     if full.len() < 3 { return Err("Placez au moins 3 paires de points".into()); }
@@ -130,6 +131,7 @@ pub fn suggest(case: &mut Case, scan: Id) -> Result<String, String> {
 
 /// Refine on the crowns, then measure on all of them, against the whole teeth.
 pub fn refine(case: &mut Case, scan: Id, p: &Progress) -> Result<String, String> {
+    if case.occlusion.upper == Some(scan) { crate::occlusion::back_to_start(case); }
     working(case, scan)?;
     let r = of(case, scan);
     if count(&r.crowns) < 100 { return Err("Choisissez d'abord les couronnes (Proposer)".into()); }
@@ -203,6 +205,7 @@ pub fn reset(case: &mut Case, scan: Id) -> Result<(), String> {
 
 /// "Canner": the same rigid motion given to every vertex; from now on the scan is at home where it is.
 pub fn freeze(case: &mut Case, scan: Id) -> Result<String, String> {
+    if case.occlusion.upper == Some(scan) { crate::occlusion::back_to_start(case); }
     let o = working(case, scan)?;
     let r = of(case, scan);
     if r.fit.is_none() && r.points_rms.is_none() { return Err("Superposez d'abord l'empreinte sur les dents du CBCT".into()); }

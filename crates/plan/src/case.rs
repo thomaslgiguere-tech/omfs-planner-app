@@ -189,6 +189,7 @@ impl Case {
 
     pub fn remove(&mut self, id: Id) {
         crate::movement::release(self, id);
+        crate::occlusion::forget(self, id);
         self.objects.retain(|o| o.id != id);
         self.registrations.retain(|r| r.scan != id);
         self.fused.retain(|f| f.teeth != id);

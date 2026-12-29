@@ -3,7 +3,7 @@ use crate::app::App;
 use kernel::glam::{DVec3, Vec2};
 use plan::case::{Case, Id, Measure, Role};
 use plan::ortho::Kind;
-use plan::{landmarks, ortho, registration};
+use plan::{landmarks, occlusion, ortho, registration};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Hit { pub object: Id, pub at: DVec3, pub normal: DVec3, pub view: DVec3, pub tri: u32 }
@@ -17,10 +17,14 @@ pub enum Tool {
     Stop(usize),
     /// Pairs of points of a scan and its CBCT teeth.
     Pair(Id),
+    /// Two points an occlusal spring brings together, by its name.
+    Spring(String),
+    /// Cuts between the teeth, chosen on their lines.
+    Cuts,
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Spot { Pair(Id, usize, bool), Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool) }
+pub enum Spot { Spring(usize, bool), Pair(Id, usize, bool), Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool) }
 
 impl Tool {
     pub fn takes_slices(&self) -> bool { matches!(self, Tool::Landmark(_)) }
@@ -36,6 +40,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
         Tool::Cut(k) => { let id = ortho::bone_for(app.case(), *k)?.id; app.pick_where(ray, |o| o.id == id) }
         Tool::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
         Tool::Pair(scan) => { let id = if registration::starts(app.case(), *scan) { *scan } else { registration::partners(app.case(), *scan).0? }; app.pick_where(ray, |o| o.id == id) }
+        Tool::Spring(key) => { let o = &app.case().occlusion; let id = if occlusion::starts(app.case(), key) { o.upper? } else { o.lower? }; app.pick_where(ray, |x| x.id == id) }
         _ => app.pick(p),
     }
 }
@@ -46,6 +51,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
         Spot::Landmark(id) if landmarks::under_mandible(id) => app.pick_where(ray, |o| o.role == Role::Teeth).or_else(|| app.pick(p)),
         Spot::Vertical(k, _) | Spot::Point(k, _) => { let id = ortho::bone_for(app.case(), *k)?.id; app.pick_where(ray, |o| o.id == id) }
         Spot::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
+        Spot::Spring(_, upper) => { let o = &app.case().occlusion; let id = if *upper { o.upper? } else { o.lower? }; app.pick_where(ray, |x| x.id == id) }
         Spot::Pair(scan, _, teeth) => { let id = if *teeth { registration::partners(app.case(), *scan).0? } else { *scan }; app.pick_where(ray, |o| o.id == id) }
         _ => app.pick(p),
     }
@@ -53,7 +59,12 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
 
 pub fn click(app: &mut App, h: Hit) {
     match app.tool.clone() {
-        Tool::None => {}
+        Tool::None | Tool::Cuts => {}
+        Tool::Spring(key) => if app.now("Ressort", |c| occlusion::click(c, &key, h.at)).is_some() && occlusion::starts(app.case(), &key) {
+            // This one is whole: the next named one still missing, or done.
+            app.tool = occlusion::NAMED.iter().skip_while(|n| n.0 != key).skip(1).find(|n| app.case().occlusion.springs.iter().all(|s| s.key != n.0)).map_or(Tool::None, |n| Tool::Spring(n.0.into()));
+            if key.parse::<u32>().is_ok() { app.tool = Tool::Spring(occlusion::free_key(app.case())); }
+        },
         Tool::Landmark(id) => place(app, id, h.at, Some(h.object)),
         Tool::Measure(None) => app.tool = Tool::Measure(Some(h.at)),
         Tool::Measure(Some(a)) => { app.now("Mesurer", |c| { c.measures.push(Measure { a, b: h.at }); Ok(()) }); app.tool = Tool::Measure(None); }
@@ -92,6 +103,7 @@ pub fn back(app: &mut App) {
         Tool::Cut(k) => { app.now("Retirer un point", |c| { ortho::unclick(c, k); Ok(()) }); }
         Tool::Measure(Some(_)) => app.tool = Tool::Measure(None),
         Tool::Pair(id) => { app.now("Retirer un point", |c| { let r = registration::of_mut(c, id); if let Some(p) = r.pairs.last_mut() { if p.teeth.take().is_none() { r.pairs.pop(); } } Ok(()) }); }
+        Tool::Spring(key) => { app.now("Retirer un point", |c| { let s = &mut c.occlusion.springs; if s.iter().any(|p| p.key == key && p.lower.is_none()) { s.retain(|p| p.key != key); } Ok(()) }); }
         _ => app.undo(false),
     }
     app.redraw();
@@ -101,6 +113,8 @@ pub fn prompt(app: &App) -> Option<String> {
     let c = app.case();
     Some(match &app.tool {
         Tool::None => return None,
+        Tool::Cuts => "Cliquez les traits à faire entre les dents (orange : choisi)   ·   Entrée ou Échap : terminer".into(),
+        Tool::Spring(key) => { let first = occlusion::starts(c, key); let t = match (key.as_str(), first) { ("ML", true) => "entre les deux centrales du haut", ("ML", false) => "entre les deux centrales du bas", ("CR" | "CL", true) => "la pointe de la canine du haut", ("CR" | "CL", false) => "l'embrasure canine-prémolaire du bas", (_, true) => "un point de l'arcade du haut", _ => "le point du bas qu'il doit rejoindre" }; format!("{} : cliquez {t}   ·   Échap : terminer", occlusion::label(key)) }
         Tool::Landmark(id) => format!("{} — {}\nCliquez sur la surface, ou sur une coupe   ·   Échap : terminer", landmarks::name(id), landmarks::kind(id)?.help),
         Tool::Measure(None) => "Mesurer : cliquez le premier point   ·   Échap : terminer".into(),
         Tool::Measure(Some(_)) => "Mesurer : cliquez le deuxième point   ·   Échap : reprendre".into(),
@@ -119,6 +133,7 @@ pub fn spot_name(c: &Case, s: &Spot) -> Option<String> {
         Spot::Point(..) => "Point de la coupe".into(),
         Spot::Stop(i) => ["Stop postérieur droit", "Stop postérieur gauche"][*i].into(),
         Spot::Measure(..) => "Bout de la mesure".into(),
+        Spot::Spring(i, _) => occlusion::label(&c.occlusion.springs.get(*i)?.key),
         Spot::Pair(_, i, _) => format!("Paire {}", i + 1),
     })
 }
@@ -128,6 +143,11 @@ pub fn move_spot(app: &mut App, s: &Spot, h: Hit) {
     app.slide("Déplacer un point", move |c| {
         let cut = |c: &mut Case, k: Kind| c.ortho.cuts.iter().position(|x| x.kind == k);
         match s {
+            Spot::Spring(i, upper) => {
+                let o = &c.occlusion;
+                let Some(q) = c.at(if upper { o.upper } else { o.lower }).map(|x| x.pose.inverse().transform_point3(h.at)) else { return };
+                if let Some(s) = c.occlusion.springs.get_mut(i) { if upper { s.upper = q } else { s.lower = Some(q) } }
+            }
             Spot::Landmark(id) => { let _ = landmarks::place(c, &id, h.at, Some(h.object)); }
             Spot::Vertical(k, i) => if let Some(n) = cut(c, k) { if let Some(p) = c.ortho.cuts[n].vertical.get_mut(i) { *p = h.at; } },
             Spot::Point(k, i) => if let Some(n) = cut(c, k) { if let Some(p) = c.ortho.cuts[n].points.get_mut(i) { *p = h.at; } },

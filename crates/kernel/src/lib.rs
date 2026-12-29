@@ -3,6 +3,7 @@
 pub mod cloud;
 pub mod crossing;
 pub mod fit;
+pub mod fringe;
 pub mod mesh;
 pub mod remquo;
 pub mod repair;

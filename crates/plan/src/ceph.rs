@@ -21,7 +21,7 @@ pub fn positions(case: &Case) -> BTreeMap<&'static str, [DVec3; 2]> {
         let q = match k.id {
             "POG" | "ME" => chin.unwrap_or(low).transform_point3(p),
             i if MANDIBLE.contains(&i) => low.transform_point3(p),
-            i if MAXILLA.contains(&i) || ortho::OCCLUSAL.contains(&i) => up.transform_point3(p),
+            i if MAXILLA.contains(&i) || ortho::OCCLUSAL.contains(&i) => crate::segments::landmark(case, i, p, up).transform_point3(p),
             "S" | "N" => p,
             _ => return None,
         };

@@ -386,7 +386,7 @@ fn analyses(app: &mut App, ui: &mut Panel) {
 
     boxed(ui, "Mesures", |ui| {
         let on = matches!(app.tool, Tool::Measure(_));
-        if ui.selectable_label(on, "Mesurer (deux clics)").clicked() { app.tool = if on { Tool::None } else { Tool::Measure(None) }; app.redraw(); }
+        if toggle(ui, on, "Mesurer (deux clics)").clicked() { app.tool = if on { Tool::None } else { Tool::Measure(None) }; app.redraw(); }
         let all: Vec<f64> = app.case().measures.iter().map(|m| m.a.distance(m.b)).collect();
         for (i, d) in all.iter().enumerate() { ui.horizontal(|ui| { ui.label(format!("{}.   {d:.2} mm", i + 1).replace('.', ",").replacen(',', ".", 1)); if cross(ui).clicked() { app.now("Effacer une mesure", |c| { c.measures.remove(i); Ok(()) }); } }); }
         if !all.is_empty() {
@@ -443,7 +443,7 @@ fn landmarks_panel(app: &mut App, ui: &mut Panel) {
                 if name.clicked() && let Some(l) = &placed { show_point(app, l.at); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if placed.is_some() && cross(ui).on_hover_text("Effacer").clicked() { app.now("Effacer un repère", |c| { c.landmarks.remove(k.id); Ok(()) }); }
-                    if ui.selectable_label(placing, if placed.is_some() { "Replacer" } else { "Placer" }).clicked() { app.stop_brush(); app.tool = if placing { Tool::None } else { Tool::Landmark(k.id) }; app.redraw(); }
+                    if toggle(ui, placing, if placed.is_some() { "Replacer" } else { "Placer" }).clicked() { app.stop_brush(); app.tool = if placing { Tool::None } else { Tool::Landmark(k.id) }; app.redraw(); }
                 });
             });
         });
@@ -501,7 +501,7 @@ fn genio_panel(app: &mut App, ui: &mut Panel) {
 fn segment_head(app: &mut App, ui: &mut Panel, id: Id) {
     let m = app.case().get(id).unwrap().movement.clone().unwrap();
     ui.horizontal(|ui| {
-        if ui.selectable_label(m.locked, if m.locked { "Mouvement verrouillé" } else { "Verrouiller le mouvement" }).on_hover_text("Verrouillé : ni poignées, ni étiquettes, ni tableau dans la vue").clicked() { app.now("Verrouiller le mouvement", |c| { let m = c.get_mut(id).unwrap().movement.as_mut().unwrap(); m.locked = !m.locked; Ok(()) }); }
+        if toggle(ui, m.locked, if m.locked { "Mouvement verrouillé" } else { "Verrouiller le mouvement" }).on_hover_text("Verrouillé : ni poignées, ni étiquettes, ni tableau dans la vue").clicked() { app.now("Verrouiller le mouvement", |c| { let m = c.get_mut(id).unwrap().movement.as_mut().unwrap(); m.locked = !m.locked; Ok(()) }); }
         if ui.add_enabled(!m.locked && m.moved(), egui::Button::new("Retour préop")).clicked() { app.now("Retour préop", |c| { movement::back_to_preop(c, id); Ok(()) }); }
     });
     if !m.locked {
@@ -595,7 +595,7 @@ fn one_cut(app: &mut App, ui: &mut Panel, k: Kind) {
     let cut = ortho::cut(app.case(), k).cloned();
     let drawing = app.tool == Tool::Cut(k);
     ui.horizontal(|ui| {
-        if ui.selectable_label(drawing, if cut.is_none() { format!("Tracer {}", k.label()) } else { format!("Retracer {}", k.label()) }).clicked() {
+        if toggle(ui, drawing, if cut.is_none() { format!("Tracer {}", k.label()) } else { format!("Retracer {}", k.label()) }).clicked() {
             if drawing { app.tool = Tool::None; }
             else {
                 let view = -app.cam.back().as_dvec3();
@@ -621,7 +621,7 @@ fn one_cut(app: &mut App, ui: &mut Panel, k: Kind) {
         help(ui, format!("{} points. Glissez-les pour les corriger", c.points.len()));
         ui.horizontal(|ui| for (i, n) in ["droit", "gauche"].iter().enumerate() {
             sign(ui, Some(c.stops[i].is_some()));
-            if ui.selectable_label(app.tool == Tool::Stop(i), format!("Stop {n}")).on_hover_text("Jonction ptérygo-maxillaire").clicked() { app.tool = Tool::Stop(i); app.redraw(); }
+            if toggle(ui, app.tool == Tool::Stop(i), format!("Stop {n}")).on_hover_text("Jonction ptérygo-maxillaire").clicked() { app.tool = Tool::Stop(i); app.redraw(); }
         });
     }
 }
@@ -683,7 +683,7 @@ fn condyle_panel(app: &mut App, ui: &mut Panel) {
     for (p, t, mark_) in [(Preset::ProxR, "Proximal droit (son condyle)", "GO_R"), (Preset::ProxL, "Proximal gauche (son condyle)", "GO_L")] {
         boxed(ui, t, |ui| ui.push_id(t, |ui| {
             let Some(id) = movement::segment(app.case(), p).map(|o| o.id) else { return help(ui, "Introuvable (BSSO de ce côté ?)") };
-            if ui.selectable_label(app.selected == Some(id), "Tourner à la main").on_hover_text("Montre les anneaux autour du condyle").clicked() { app.selected = Some(id); app.redraw(); }
+            if toggle(ui, app.selected == Some(id), "Tourner à la main").on_hover_text("Montre les anneaux autour du condyle").clicked() { app.selected = Some(id); app.redraw(); }
             segment_head(app, ui, id);
             numbers(app, ui, id, false);
             let _ = mark_;

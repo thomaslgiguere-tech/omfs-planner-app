@@ -256,6 +256,7 @@ fn maker(source: Id) -> String { format!("Ostéotomie {source}") }
 pub fn pieces(case: &Case, source: Id) -> Vec<&Object> { let by = maker(source); case.objects.iter().filter(|o| o.made_by == by).collect() }
 
 pub fn rejoin(case: &mut Case, source: Id) {
+    if movement::segment(case, Preset::Lefort).is_some_and(|o| o.of == Some(source)) { crate::segments::remove_bony(case); }
     case.remove_made(&maker(source));
     if let Some(o) = case.get_mut(source) { o.visible = true; }
     case.ortho.cuts_visible = true;

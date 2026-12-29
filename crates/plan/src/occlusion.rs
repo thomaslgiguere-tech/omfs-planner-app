@@ -1,15 +1,442 @@
-//! Seating of the occlusion.
-use crate::case::{Case, Id, Shape};
-use crate::record;
-use kernel::glam::DAffine3;
+//! Seating of the occlusion: the two arches, their springs, the upper one seated on the lower one, what they overlap,
+//! and the validated relation the bones then follow. Only positions change, never the shape of a scan.
+use crate::case::{Case, Id, Object, Shape, Zones};
+use crate::params::*;
+use crate::seating::{Arch, Job, Spring, Zone, in_zone, turned};
+use crate::segments::{self, Bony, Segment};
+use crate::{frame, movement, record, registration};
+use kernel::glam::{DAffine3, DMat3, DVec3, Vec3};
+use kernel::{Mesh, Progress, fit};
+use rayon::prelude::*;
+use std::sync::Arc;
 
-record! { pub struct Record { pub lower: DAffine3 = DAffine3::IDENTITY, pub segments: Vec<DAffine3> = vec![] } }
+record! {
+    /// Where every piece is around the anterior upper segment.
+    pub struct Record {
+        pub lower: DAffine3 = DAffine3::IDENTITY,
+        /// By segment, from the patient's right; empty: the arch in one piece.
+        pub segments: Vec<DAffine3> = vec![],
+    }
+}
+record! {
+    /// Two points to bring together, each in its arch's own coordinates. Canines weigh more than the others.
+    pub struct Pair { pub key: String = String::new(), pub upper: DVec3 = DVec3::ZERO, pub lower: Option<DVec3> = None }
+}
+record! { pub struct Untrimmed { pub scan: Id = 0, pub mesh: Shape = Shape::default(), pub crowns: Zones = Zones::default() } }
 record! {
     pub struct Occlusion {
         pub upper: Option<Id> = None,
         pub lower: Option<Id> = None,
+        /// Pose of the upper arch before the seating (None: it has not moved).
+        pub start: Option<DAffine3> = None,
+        pub springs: Vec<Pair> = vec![],
+        pub canine_weight: f64 = OCC_CANINE_WEIGHT,
+        /// %: the springs' share of the guidance, the magnet has the rest.
+        pub spring_share: f64 = OCC_SPRING_SHARE,
+        pub spring_release: f64 = OCC_SPRING_RELEASE,
+        pub anterior: f64 = OCC_TOLERATED_ANTERIOR,
+        pub posterior: f64 = OCC_TOLERATED_POSTERIOR,
+        /// Objects hidden to leave the arches alone on the screen.
+        pub aside: Vec<Id> = vec![],
+        pub untrimmed: Vec<Untrimmed> = vec![],
+        /// The upper arch is being placed by hand before the seating: that place becomes its start.
+        pub placing: bool = false,
+        /// Cuts chosen between the teeth (places along the arch, mm from the patient's right end).
+        pub cuts: Vec<f64> = vec![],
+        pub segments: Vec<Segment> = vec![],
+        pub bony: Vec<Bony> = vec![],
         pub record: Option<Record> = None,
     }
 }
-impl Occlusion { pub fn shapes(&self) -> Vec<&Shape> { vec![] } }
-pub fn place_segments(_case: &mut Case) {}
+
+pub const NAMED: [(&str, &str); 3] = [("CR", "Canine droite"), ("CL", "Canine gauche"), ("ML", "Midline")];
+pub fn label(key: &str) -> String { NAMED.iter().find(|n| n.0 == key).map_or_else(|| format!("Ressort {key}"), |n| n.1.to_string()) }
+fn canine(key: &str) -> bool { matches!(key, "CR" | "CL") }
+
+impl Occlusion {
+    pub fn shapes(&self) -> Vec<&Shape> { self.untrimmed.iter().map(|u| &u.mesh).collect() }
+    pub fn split(&self) -> bool { !self.segments.is_empty() }
+    pub fn full(&self) -> usize { self.springs.iter().filter(|s| s.lower.is_some()).count() }
+}
+
+pub fn arches(case: &Case) -> Option<(&Object, &Object)> { Some((case.at(case.occlusion.upper)?, case.at(case.occlusion.lower)?)) }
+fn both(case: &Case) -> Result<(&Object, &Object), String> { arches(case).ok_or_else(|| "Choisissez d'abord les deux empreintes".into()) }
+/// Pose of the upper arch before the seating.
+pub fn start(case: &Case) -> Option<DAffine3> { let u = case.at(case.occlusion.upper)?; Some(case.occlusion.start.unwrap_or(u.pose)) }
+
+pub fn set_arch(case: &mut Case, upper: bool, id: Option<Id>) {
+    if upper && case.occlusion.upper != id {
+        if !case.occlusion.segments.is_empty() { segments::unsplit(case); }
+        back_to_start(case);
+        case.occlusion.cuts.clear();
+    }
+    let o = &mut case.occlusion;
+    if (if upper { o.upper } else { o.lower }) != id { o.springs.clear(); o.record = None; }
+    *(if upper { &mut o.upper } else { &mut o.lower }) = id;
+}
+/// Before anything moves the upper arch: remember where it was.
+pub fn hold_start(case: &mut Case, id: Id) {
+    if case.occlusion.upper == Some(id) && !case.occlusion.placing && case.occlusion.start.is_none() { case.occlusion.start = case.get(id).map(|o| o.pose); }
+}
+pub fn back_to_start(case: &mut Case) {
+    let (Some(p), Some(u)) = (case.occlusion.start.take(), case.occlusion.upper) else { return };
+    if let Some(o) = case.get_mut(u) { o.pose = p; }
+}
+/// An object goes away: nothing may refer to it any more.
+pub fn forget(case: &mut Case, id: Id) {
+    let o = &mut case.occlusion;
+    if o.upper == Some(id) { (o.upper, o.start) = (None, None); o.springs.clear(); }
+    if o.lower == Some(id) { o.lower = None; o.springs.clear(); }
+    o.aside.retain(|x| *x != id);
+    o.untrimmed.retain(|x| x.scan != id);
+    if o.segments.iter().any(|s| s.id == id) { o.segments.retain(|s| s.id != id); }
+    o.bony.retain(|b| b.bone != id);
+    for b in &mut o.bony { if b.teeth == Some(id) { b.teeth = None; } }
+}
+
+// --- Two arches alone on the screen, their borders clean
+
+pub fn prepare(case: &mut Case) -> Result<String, String> {
+    let ids = { let (u, l) = both(case)?; [u.id, l.id] };
+    isolate(case, &ids);
+    let mut gone = 0;
+    for id in ids {
+        if case.occlusion.untrimmed.iter().any(|x| x.scan == id) { continue; }
+        let mesh = case.get(id).unwrap().mesh.clone();
+        let crowns = registration::of(case, id).crowns;
+        let (m, from) = kernel::fringe::clean(&mesh, OCC_TRIM_BAND as f32, OCC_TRIM_SPIKE_ANGLE as f32, OCC_TRIM_MIN_ISLAND / 100.0);
+        if m.is_empty() { return Err("Il ne resterait rien d'une des empreintes : ses bords ne sont pas nettoyés".into()); }
+        gone += mesh.verts.len() - m.verts.len();
+        if crowns.0.len() == mesh.verts.len() { registration::of_mut(case, id).crowns = Zones(Arc::new(from.iter().map(|i| crowns.0[*i as usize]).collect())); }
+        case.occlusion.untrimmed.push(Untrimmed { scan: id, mesh, crowns });
+        let o = case.get_mut(id).unwrap();
+        (o.mesh, o.zones) = (m.into(), Zones::default());
+    }
+    Ok(format!("Les deux empreintes sont seules à l'écran ; {gone} points de bord enlevés"))
+}
+pub fn isolate(case: &mut Case, ids: &[Id]) {
+    let mut aside = std::mem::take(&mut case.occlusion.aside);
+    for o in &mut case.objects { if ids.contains(&o.id) { o.visible = true; } else if o.visible { o.visible = false; aside.push(o.id); } }
+    aside.retain(|x| !ids.contains(x));
+    aside.sort_unstable();
+    aside.dedup();
+    case.occlusion.aside = aside;
+}
+pub fn show_rest(case: &mut Case) { for id in std::mem::take(&mut case.occlusion.aside) { if let Some(o) = case.get_mut(id) { o.visible = true; } } }
+pub fn restore_borders(case: &mut Case) {
+    for u in std::mem::take(&mut case.occlusion.untrimmed) {
+        if let Some(o) = case.get_mut(u.scan) { (o.mesh, o.zones) = (u.mesh, Zones::default()); }
+        if u.crowns.0.is_empty() && !case.registrations.iter().any(|r| r.scan == u.scan) { continue; }
+        registration::of_mut(case, u.scan).crowns = u.crowns;
+    }
+}
+
+/// Scans often come each in the scanner's own frame, teeth up, one inside the other: the upper one is turned teeth
+/// down and put above the lower one.
+pub fn flip_above(case: &mut Case) -> Result<(), String> {
+    let (u, l) = both(case)?;
+    if registration::frozen(case, u.id) { return Err("Position initiale de l'arcade du haut cannée sur le CBCT : elle ne change plus".into()); }
+    let file = registration::of(case, l.id).file.inverse(); // back to the scanner's frame, where both are teeth up
+    let turn = DMat3::from_rotation_y(std::f64::consts::PI);
+    let low: Vec<DVec3> = l.mesh.verts.iter().map(|v| file.transform_point3(v.as_dvec3())).collect();
+    let up: Vec<DVec3> = u.mesh.verts.iter().map(|v| turn * v.as_dvec3()).collect();
+    let mean = |l: &[DVec3]| l.iter().sum::<DVec3>() / l.len().max(1) as f64;
+    let shift = (mean(&low) - mean(&up)).truncate().extend(low.iter().map(|p| p.z).fold(f64::MIN, f64::max) + OCC_PREPOSITION_GAP - up.iter().map(|p| p.z).fold(f64::MAX, f64::min));
+    let pose = l.pose * file.inverse() * DAffine3::from_mat3_translation(turn, shift);
+    let id = u.id;
+    case.get_mut(id).unwrap().pose = fit::as_rigid(&pose);
+    case.occlusion.start = None;
+    Ok(())
+}
+
+// --- Springs
+
+/// First click on the upper arch, second on the lower one. Doing a named spring again replaces it.
+pub fn click(case: &mut Case, key: &str, at: DVec3) -> Result<(), String> {
+    let (u, l) = both(case)?;
+    let (up, low) = (u.pose.inverse().transform_point3(at), l.pose.inverse().transform_point3(at));
+    let s = &mut case.occlusion.springs;
+    match s.iter_mut().find(|p| p.key == key && p.lower.is_none()) {
+        Some(p) => p.lower = Some(low),
+        None => { s.retain(|p| p.key != key); s.push(Pair { key: key.into(), upper: up, lower: None }); }
+    }
+    s.sort_by_key(|p| (NAMED.iter().position(|n| n.0 == p.key).unwrap_or(9), p.key.parse::<u32>().unwrap_or(0)));
+    Ok(())
+}
+pub fn free_key(case: &Case) -> String { (case.occlusion.springs.iter().filter_map(|p| p.key.parse::<u32>().ok()).max().unwrap_or(0) + 1).to_string() }
+/// Is the next click on the upper arch?
+pub fn starts(case: &Case, key: &str) -> bool { !case.occlusion.springs.iter().any(|p| p.key == key && p.lower.is_none()) }
+/// (name, upper end, lower end) where they are now.
+pub fn ends(case: &Case) -> Vec<(&str, DVec3, Option<DVec3>)> {
+    let Some((u, l)) = arches(case) else { return vec![] };
+    case.occlusion.springs.iter().map(|p| (p.key.as_str(), u.pose.transform_point3(p.upper), p.lower.map(|q| l.pose.transform_point3(q)))).collect()
+}
+
+/// Least-spread direction of an arch, in its own coordinates.
+fn occlusal(m: &Mesh) -> (DVec3, DVec3) { let n = m.verts.len().min(4000); fit::plane(&(0..n).map(|i| m.verts[i * m.verts.len() / n].as_dvec3()).collect::<Vec<_>>()) }
+
+/// The plane closing the anterior teeth of an arch, through its canine points, in its own coordinates.
+fn zone(m: &Mesh, right: Option<DVec3>, left: Option<DVec3>, margin: f64) -> Zone {
+    let (r, l) = (right?, left?);
+    let (centre, up) = occlusal(m);
+    let n = (l - r).cross(up).normalize_or_zero();
+    let mid = (l + r) / 2.0;
+    let n = if (mid - centre).dot(n) < 0.0 { -n } else { n };
+    Some((mid - n * margin, n))
+}
+/// Zones of the upper and lower arches, each in its own coordinates. The upper point is the canine's tip, so its
+/// distal slope needs a margin; the lower one is the embrasure, already the limit.
+pub fn zones(case: &Case) -> [Zone; 2] {
+    let Some((u, l)) = arches(case) else { return [None, None] };
+    let at = |k: &str| case.occlusion.springs.iter().find(|p| p.key == k);
+    [zone(&u.mesh, at("CR").map(|p| p.upper), at("CL").map(|p| p.upper), OCC_CANINE_ZONE_MARGIN), zone(&l.mesh, at("CR").and_then(|p| p.lower), at("CL").and_then(|p| p.lower), 0.0)]
+}
+pub fn zone_ready(case: &Case) -> bool { zones(case).iter().all(|z| z.is_some()) }
+
+fn at(pose: &DAffine3, z: Zone) -> Zone { z.map(|(o, n)| (pose.transform_point3(o), pose.transform_vector3(n))) }
+
+/// Seat the upper arch on the lower one. From here: only the last millimetres, the arch may close and tilt but not
+/// slide, so a place adjusted by hand is kept.
+pub fn seat(case: &mut Case, from_here: bool, path: &mut Vec<DAffine3>, p: &Progress) -> Result<String, String> {
+    let (u, l) = both(case)?;
+    let o = &case.occlusion;
+    if o.split() { return Err("L'arcade du haut est en segments : assoyez chaque segment, ou recollez-la d'abord".into()); }
+    let springs: Vec<Spring> = o.springs.iter().filter_map(|s| Some(Spring { mobile: s.upper, fixed: l.pose.transform_point3(s.lower?), weight: if canine(&s.key) { o.canine_weight } else { 1.0 } })).collect();
+    let (up, low) = (Arch::new(&u.mesh), Arch::new(&l.mesh));
+    let mut free = None;
+    if from_here {
+        let near = u.mesh.verts.par_iter().step_by(20).any(|v| low.touch(l.pose.inverse().transform_point3(u.world(*v)), OCC_MAGNET_RANGE).is_some());
+        if !(near && o.spring_share < 100.0) && (springs.is_empty() || o.spring_share <= 0.0) { return Err(format!("Rien ne guide l'assise : ajoutez un ressort, ou rapprochez les arcades à moins de {OCC_MAGNET_RANGE} mm")); }
+        let axis = u.pose.transform_vector3(occlusal(&u.mesh).1).normalize();
+        let low_at = |k: &str| o.springs.iter().find(|s| s.key == k).and_then(|s| s.lower).map(|q| l.pose.transform_point3(q));
+        let across = if let (Some(r), Some(l)) = (low_at("CR"), low_at("CL")) { l - r } else { case.axes()[0] };
+        let across = (across - axis * across.dot(axis)).normalize();
+        let front = axis.cross(across);
+        free = Some(vec![[across.x, across.y, across.z, 0.0, 0.0, 0.0], [front.x, front.y, front.z, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, axis.x, axis.y, axis.z]]);
+    } else {
+        if springs.len() < 3 { return Err("Placez au moins 3 paires de points".into()); }
+        if spread(&springs.iter().map(|s| s.mobile).collect::<Vec<_>>()) < 3.0 { return Err("Points presque alignés : étalez-les, par exemple les incisives et les molaires des deux côtés".into()); }
+    }
+    let [uz, lz] = zones(case);
+    let job = Job { fixed: &low, fixed_pose: l.pose, mobile: &up, springs, fixed_zone: at(&l.pose, lz), mobile_zone: uz, limits: [o.anterior, o.posterior], share: o.spring_share / 100.0, release: o.spring_release, hold: None, free, obstacles: vec![] };
+    let mut pose = u.pose;
+    path.push(pose);
+    p.say("Assise de l'occlusion");
+    if !from_here { pose = job.points_only(&pose); path.push(pose); }
+    let (n, ok) = job.seat(&mut pose, path, p)?;
+    let id = u.id;
+    hold_start(case, id);
+    case.get_mut(id).unwrap().pose = pose;
+    Ok(format!("Assise en {n} étapes{}", if ok { "" } else { " ; pas tout à fait stable : reprenez d'ici, ou vérifiez les ressorts" }))
+}
+
+/// Second largest spread of points: near zero, they are on one line.
+fn spread(p: &[DVec3]) -> f64 {
+    let c = p.iter().sum::<DVec3>() / p.len() as f64;
+    let mut a = [[0.0; 3]; 3];
+    for q in p { let d = (*q - c).to_array(); for i in 0..3 { for j in 0..3 { a[i][j] += d[i] * d[j]; } } }
+    fit::eigen(a)[1].0.max(0.0).sqrt()
+}
+
+/// (left, forward, up) mm of the arch's centre and degrees, since the start. None: it has not moved.
+pub fn summary(case: &Case) -> Option<([f64; 3], f64)> {
+    let u = case.at(case.occlusion.upper)?;
+    let s = start(case)?;
+    let c = u.mesh.center().as_dvec3();
+    let (d, a) = (u.pose.transform_point3(c) - s.transform_point3(c), turned(&u.pose.matrix3, &s.matrix3).length());
+    if d.length() < 1e-4 && a < 1e-4 { return None; }
+    let [x, y, z] = case.axes();
+    Some((frame::clinical(&DMat3::from_cols(x, y, z), d), a.to_degrees()))
+}
+
+// --- What overlaps
+
+#[derive(Clone, Default)]
+pub struct Overlap {
+    /// Signed distance of each vertex (negative: overlap; NaN: nothing near), by object.
+    pub maps: Vec<(Id, Vec<f32>)>,
+    /// Deepest overlap, anterior and posterior.
+    pub deepest: [f64; 2],
+    /// Contact area on the lower arch, mm²: right, anterior, left.
+    pub areas: [f64; 3],
+}
+impl Overlap {
+    pub fn max(&self) -> f64 { self.deepest[0].max(self.deepest[1]) }
+    pub fn tripod(&self) -> bool { self.areas.iter().all(|a| *a >= OCC_TRIPOD_MIN_AREA) }
+}
+
+pub const MAP_COLOURS: [[f32; 4]; 7] = [[1.0, 0.0, 1.0, 1.0], [0.9, 0.1, 0.1, 1.0], [1.0, 0.5, 0.0, 1.0], [1.0, 0.9, 0.1, 1.0], [0.1, 0.8, 0.2, 1.0], [0.4, 0.7, 1.0, 1.0], [0.6, 0.6, 0.6, 1.0]];
+pub fn legend() -> [String; 7] {
+    let [a, b, c] = OCC_OVERLAP_STEPS;
+    [format!("Chevauchement > {c} mm"), format!("Chevauchement {b} – {c} mm"), format!("Chevauchement {a} – {b} mm"), format!("Chevauchement 0 – {a} mm"), format!("Contact (écart < {OCC_CONTACT} mm)"), format!("Écart {OCC_CONTACT} – {OCC_GAP_FAR} mm"), format!("Écart > {OCC_GAP_FAR} mm")].map(|t| t.replace('.', ","))
+}
+pub fn band(d: f32) -> usize {
+    let (d, [a, b, c]) = (d as f64, OCC_OVERLAP_STEPS);
+    if d.is_nan() { 6 } else if -d > c { 0 } else if -d > b { 1 } else if -d > a { 2 } else if d < 0.0 { 3 } else if d < OCC_CONTACT { 4 } else if d < OCC_GAP_FAR { 5 } else { 6 }
+}
+
+fn areas(m: &Mesh) -> Vec<f64> { let mut a = vec![0.0; m.verts.len()]; for (i, t) in m.tris.iter().enumerate() { let s = m.cross(i as u32).length() as f64 / 6.0; for v in t { a[*v as usize] += s; } } a }
+
+/// Deepest overlap reached over a real area: a lone spike of a scan does not count.
+fn robust(l: &mut Vec<(f64, f64)>) -> f64 {
+    l.retain(|x| x.0 < 0.0);
+    l.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut sum = 0.0;
+    for (d, a) in l.iter() { sum += a; if sum >= OCC_OVERLAP_MIN_AREA { return -d; } }
+    l.last().map_or(0.0, |x| -x.0)
+}
+
+pub fn overlap(case: &Case) -> Option<Overlap> {
+    let (u, l) = arches(case)?;
+    let pieces: Vec<(&Object, Option<bool>)> = if case.occlusion.split() { case.occlusion.segments.iter().filter_map(|s| Some((case.get(s.id)?, Some(s.anterior)))).filter(|x| x.0.visible).collect() } else { vec![(u, None)] };
+    let [uz, lz] = zones(case);
+    let lz = at(&l.pose, lz);
+    let low = Arch::new(&l.mesh);
+    let ups: Vec<(Arch, DAffine3, Zone, Option<bool>, Id)> = pieces.iter().map(|(o, a)| (Arch::new(&o.mesh), o.pose, if a.is_none() { at(&o.pose, uz) } else { None }, *a, o.id)).collect();
+    let r = OCC_SEARCH_DISTANCE;
+    let mut out = Overlap::default();
+    let mut deep: [Vec<(f64, f64)>; 2] = [vec![], vec![]];
+    // The lower arch against the nearest upper piece.
+    let area = areas(&l.mesh);
+    let invs: Vec<DAffine3> = ups.iter().map(|x| x.1.inverse()).collect();
+    let d: Vec<(f64, bool)> = l.mesh.verts.par_iter().map(|v| {
+        let p = l.world(*v);
+        let mut best = (f64::NAN, false);
+        for (x, i) in ups.iter().zip(&invs) {
+            if let Some(t) = x.0.touch(i.transform_point3(p), r) && !(t.d >= best.0) { best = (t.d, in_zone(&lz, p) || x.3.unwrap_or_else(|| in_zone(&x.2, x.1.transform_point3(t.on)))); }
+        }
+        best
+    }).collect();
+    for ((d, front), a) in d.iter().zip(&area) { deep[!front as usize].push((*d, *a)); }
+    // Right, front, left: by the lower canines, else around the middle.
+    let low_at = |k: &str| case.occlusion.springs.iter().find(|p| p.key == k).and_then(|p| p.lower).map(|q| l.pose.transform_point3(q));
+    let (mid, left) = if let (Some(r), Some(l)) = (low_at("CR"), low_at("CL")) { ((r + l) / 2.0, (l - r).normalize_or_zero()) } else { (l.center(), case.axes()[0]) };
+    let ready = lz.is_some() && (uz.is_some() || case.occlusion.split());
+    for ((v, (d, front)), a) in l.mesh.verts.iter().zip(&d).zip(&area) {
+        if !(*d < OCC_CONTACT) { continue; }
+        let x = (l.world(*v) - mid).dot(left);
+        let front = if ready { *front } else { x.abs() <= OCC_ANTERIOR_HALF_WIDTH };
+        out.areas[if front { 1 } else if x < 0.0 { 0 } else { 2 }] += a;
+    }
+    out.maps.push((l.id, d.iter().map(|x| x.0 as f32).collect()));
+    // Each upper piece against the lower arch.
+    let back = l.pose.inverse();
+    for (a, pose, z, front, id) in &ups {
+        let area = areas(a.mesh);
+        let d: Vec<(f64, bool)> = a.mesh.verts.par_iter().map(|v| {
+            let p = pose.transform_point3(v.as_dvec3());
+            low.touch(back.transform_point3(p), r).map_or((f64::NAN, false), |t| (t.d, front.unwrap_or_else(|| in_zone(z, p)) || in_zone(&lz, l.pose.transform_point3(t.on))))
+        }).collect();
+        for ((d, front), a) in d.iter().zip(&area) { deep[!front as usize].push((*d, *a)); }
+        out.maps.push((*id, d.iter().map(|x| x.0 as f32).collect()));
+    }
+    for k in 0..2 { out.deepest[k] = robust(&mut deep[k]); }
+    Some(out)
+}
+
+// --- The validated occlusion
+
+/// The movement of each piece around the anterior upper one, which dictates the maxilla's pre-op place.
+pub fn validate(case: &mut Case) -> Result<String, String> {
+    let u = both(case)?.0;
+    let o = &case.occlusion;
+    if o.springs.iter().any(|s| s.lower.is_none()) { return Err("Une paire de points est commencée".into()); }
+    let pieces: Vec<(DAffine3, bool)> = o.segments.iter().filter_map(|s| Some((case.get(s.id)?.pose, s.anterior))).collect();
+    let anchor = if pieces.is_empty() { u.pose * start(case).unwrap().inverse() } else {
+        let front: Vec<&DAffine3> = pieces.iter().filter(|p| p.1).map(|p| &p.0).collect();
+        match front[..] { [a, b, ..] => halfway(a, b), [a] => *a, [] => pieces[pieces.len() / 2].0 }
+    };
+    let back = anchor.inverse();
+    case.occlusion.record = Some(Record { lower: back, segments: pieces.iter().map(|p| back * p.0).collect() });
+    place_segments(case);
+    if case.ortho.in_occlusion { crate::condyle::snap(case); }
+    let n = case.occlusion.bony.len();
+    Ok(if n > 0 { format!("Occlusion validée ; {n} segments osseux placés") } else { "Occlusion validée".into() })
+}
+pub fn halfway(a: &DAffine3, b: &DAffine3) -> DAffine3 {
+    use kernel::glam::DQuat;
+    DAffine3::from_rotation_translation(DQuat::from_mat3(&a.matrix3).slerp(DQuat::from_mat3(&b.matrix3), 0.5), a.translation.lerp(b.translation, 0.5))
+}
+
+/// Each bony segment where the validated occlusion puts it around the anterior one, with the Le Fort's movement.
+pub fn place_segments(case: &mut Case) {
+    let Some(l) = movement::segment(case, movement::Preset::Lefort) else { return };
+    let (w, id) = (movement::current(l), l.id);
+    for b in case.occlusion.bony.clone() {
+        let r = case.occlusion.record.as_ref().and_then(|r| r.segments.get(b.number)).copied().unwrap_or(DAffine3::IDENTITY);
+        for o in [Some(b.bone), b.teeth].into_iter().flatten() {
+            if let Some(m) = case.get_mut(id).and_then(|l| l.movement.as_mut()) && let Some(f) = m.followers.iter_mut().find(|f| f.0 == o) { f.1 = r; }
+            if let Some(o) = case.get_mut(o) { o.pose = w * r; }
+        }
+    }
+}
+
+/// Points of a surface, sampled for a glance.
+pub fn some(m: &Mesh, n: usize) -> impl Iterator<Item = Vec3> + '_ { let k = m.verts.len().min(n); (0..k).map(move |i| m.verts[i * m.verts.len() / k]) }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::case::Role;
+    use crate::seating::tests::sheet;
+
+    fn bump(x: f32, y: f32) -> f32 { 1.5 * (x * 0.8).sin() * (y * 0.8).cos() }
+
+    pub fn two_sheets() -> Case {
+        let mut c = Case::default();
+        let l = c.add("Bas", Role::Scan, sheet(true, 80, 0.5, bump)).id;
+        let u = c.add("Haut", Role::Scan, sheet(false, 60, 0.5, bump)).id;
+        (c.occlusion.upper, c.occlusion.lower) = (Some(u), Some(l));
+        c.get_mut(u).unwrap().pose = DAffine3::from_translation(DVec3::new(3.0, -2.0, 20.0));
+        c
+    }
+
+    #[test]
+    fn seated_measured_validated() {
+        let mut c = two_sheets();
+        let p = Progress::default();
+        assert!(seat(&mut c, false, &mut vec![], &p).is_err());
+        let up = c.get(c.occlusion.upper.unwrap()).unwrap().pose;
+        for (k, x, y) in [("CR", -8.0, 9.0), ("CL", 8.0, 9.0), ("1", -10.0, -9.0), ("2", 10.0, -9.0)] {
+            let q = DVec3::new(x, y, bump(x as f32, y as f32) as f64);
+            assert!(starts(&c, k));
+            click(&mut c, k, up.transform_point3(q)).unwrap();
+            assert!(!starts(&c, k));
+            click(&mut c, k, q).unwrap();
+        }
+        assert!(zone_ready(&c) && c.occlusion.full() == 4 && free_key(&c) == "3");
+        let mut path = vec![];
+        seat(&mut c, false, &mut path, &p).unwrap();
+        assert!(path.len() >= 2 && start(&c).unwrap() == up);
+        let o = overlap(&c).unwrap();
+        assert!(o.deepest[0] < 0.1 && o.deepest[1] < 0.3 && o.areas.iter().all(|a| *a > 1.0), "{:?} {:?}", o.deepest, o.areas);
+        let (s, _) = summary(&c).unwrap();
+        assert!((s[2] + 20.0).abs() < 0.5, "{s:?}");
+        validate(&mut c).unwrap();
+        // The lower arch, relative to the upper one: the reverse of the upper one's movement.
+        assert!((c.occlusion.record.as_ref().unwrap().lower.translation.z - 20.0).abs() < 0.5);
+        c.get_mut(c.occlusion.upper.unwrap()).unwrap().pose.translation.z += 0.8;
+        seat(&mut c, true, &mut vec![], &p).unwrap();
+        assert!(overlap(&c).unwrap().tripod());
+        back_to_start(&mut c);
+        assert!(summary(&c).is_none());
+    }
+
+    #[test]
+    fn prepared_and_put_back() {
+        let mut c = two_sheets();
+        let bone = c.add("Os", Role::Bone, sheet(true, 4, 1.0, |_, _| 0.0)).id;
+        let (u, n) = (c.occlusion.upper.unwrap(), c.get(c.occlusion.upper.unwrap()).unwrap().mesh.verts.len());
+        registration::of_mut(&mut c, u).crowns = Zones(Arc::new((0..n).map(|i| (i % 2) as f32).collect()));
+        prepare(&mut c).unwrap();
+        assert!(!c.get(bone).unwrap().visible && c.get(u).unwrap().mesh.verts.len() < n);
+        assert_eq!(registration::of(&c, u).crowns.0.len(), c.get(u).unwrap().mesh.verts.len());
+        let saved = crate::file::from_bytes(&crate::file::to_bytes(&c, &Progress::default()).unwrap()).unwrap();
+        assert_eq!(saved.occlusion.untrimmed[0].mesh.verts.len(), c.occlusion.untrimmed[0].mesh.verts.len());
+        restore_borders(&mut c);
+        show_rest(&mut c);
+        assert!(c.get(bone).unwrap().visible && c.get(u).unwrap().mesh.verts.len() == n && registration::of(&c, u).crowns.0.len() == n);
+        flip_above(&mut c).unwrap();
+        assert!(c.get(u).unwrap().center().z > 5.0);
+    }
+}
