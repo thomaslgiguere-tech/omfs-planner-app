@@ -86,6 +86,49 @@ pub fn boolean(a: &Mesh, b: &Mesh, b_in_a: &DAffine3, op: Op) -> Result<Cut, Str
     solid(a, &DAffine3::IDENTITY)?.apply(op, &solid(b, b_in_a)?)?.finish()
 }
 
+/// The solid pieces of at least `smallest` mm³, as one solid: crumbs and inner cavities left out.
+pub fn sound(m: &Mesh, smallest: f64) -> Result<Solid, String> {
+    let closed = if repair::is_closed(&m.tris) { None } else { Some(Mesh::new(m.verts.clone(), repair::close(&m.verts, &m.tris)?.tris)) };
+    let parts: Vec<Mesh> = crate::topology::pieces(closed.as_ref().unwrap_or(m)).into_iter().filter(|p| p.volume() >= smallest).collect();
+    if parts.is_empty() { return Err("aucun volume utilisable".into()); }
+    Ok(Solid::union_all(&parts.iter().map(|p| solid(p, &DAffine3::IDENTITY)).collect::<Result<Vec<_>, _>>()?))
+}
+
+/// What lies between two solids less than `gap` apart, going a little into both so that a union holds.
+pub fn between(a: &Mesh, b: &Mesh, gap: f64, cell: f64) -> Result<Option<Mesh>, String> {
+    let grow = DVec3::splat(gap + 2.0 * cell);
+    let (lo, hi) = (a.min.max(b.min).as_dvec3() - grow, a.max.min(b.max).as_dvec3() + grow);
+    if lo.cmpge(hi).any() { return Ok(None); }
+    a.bvh();
+    b.bvh();
+    // Whole blocks too far from one of them are not looked at.
+    const BLOCK: f64 = 2.0;
+    let size = ((hi - lo) / BLOCK).ceil().as_ivec3() + 1;
+    let reach = (gap + BLOCK * 3f64.sqrt() / 2.0 + cell) as f32;
+    let near: Vec<bool> = { use rayon::prelude::*; (0..size.x * size.y * size.z).into_par_iter().map(|k| {
+        let c = (lo + (glam::ivec3(k % size.x, k / size.x % size.y, k / size.x / size.y).as_dvec3() + 0.5) * BLOCK).as_vec3();
+        // Deep inside one of them the surface is far, and it does not count as far from it.
+        let close = |m: &Mesh| m.nearest_within(c, reach).is_some();
+        close(a) && close(b)
+    }).collect() };
+    let far = -(gap + cell);
+    let value = |x: f64, y: f64, z: f64| {
+        let p = DVec3::new(x, y, z);
+        let i = ((p - lo) / BLOCK).floor().as_ivec3();
+        if i.cmplt(glam::IVec3::ZERO).any() || i.cmpge(size).any() || !near[(i.x + size.x * (i.y + size.y * i.z)) as usize] { return far; }
+        let p = p.as_vec3();
+        let way = |m: &Mesh| m.nearest_within(p, (gap + cell) as f32).map_or(gap + cell, |n| { let _ = n; m.signed_distance(p).max(0.0) as f64 });
+        let d = way(a);
+        if d >= gap { return far.max(gap - d); }
+        (gap - d - way(b)).max(far)
+    };
+    let s = Manifold::from_sdf(value, (lo.to_array(), hi.to_array()), cell, 0.0, -1.0);
+    s.status().map_err(|e| format!("remplissage impossible ({e:?})"))?;
+    if s.is_empty() || s.volume() <= 0.0 { return Ok(None); }
+    let m = Solid { m: s, patches: vec![] }.mesh();
+    Ok(Some(m))
+}
+
 /// The same solid made of even triangles, closed whatever the state of the source (folds, pieces inside one another).
 /// Details smaller than `cell` are lost.
 pub fn remeshed(m: &Mesh, cell: f64) -> Result<Mesh, String> {

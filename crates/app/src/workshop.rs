@@ -33,7 +33,9 @@ pub struct Ui {
 const GHOST: [f32; 4] = [0.35, 0.7, 1.0, 0.55];
 const GOLD: [f32; 4] = params::SCREW_COLOUR;
 const PIN: [f32; 4] = [0.3, 0.75, 1.0, 1.0];
-fn here(app: &App) -> bool { app.active == Section::Guide }
+fn here(app: &App) -> bool { matches!(app.active, Section::Guide | Section::Model) }
+/// The part the tool in hand works on.
+fn worked(app: &App) -> Option<Id> { if app.active == Section::Model { plan::model::pin_models(app.case()).0 } else { target(app) } }
 fn target(app: &App) -> Option<Id> { guide::target(app.case(), app.selected) }
 
 // --- In the view
@@ -47,12 +49,14 @@ pub fn decor(app: &App, d: &mut Decor) {
     if !here(app) { return; }
     // Handles only when nothing else is in hand: a clean view while painting, sculpting or clicking.
     if app.tool != Tool::None && !matches!(app.tool, Tool::Screw(_)) || app.session.is_some() { return; }
+    let model = app.active == Section::Model;
+    let seen = |id: Id| c.get(id).is_some_and(|o| o.visible);
+    for s in c.guide.sites.iter().filter(|s| seen(s.part) && s.model == model) { if let Some((p, _)) = pins::stop(c, s) { d.spot(Spot::Pin(s.n, model), p, 1.0, PIN, String::new(), true); } }
+    if model { return; }
     for (k, s) in c.guide.screws.iter().enumerate() {
         if c.get(s.object).is_some_and(|o| o.visible) { for (end, p) in [(false, s.a), (true, s.b)] { d.spot(Spot::Screw(k, end), p, 0.9, GOLD, String::new(), true); } }
     }
-    let seen = |id: Id| c.get(id).is_some_and(|o| o.visible);
     for s in c.guide.sleeves.iter().filter(|s| seen(s.part)) { if let Some((p, u)) = guide::sleeve_now(c, s) { d.spot(Spot::Sleeve(s.n), p - u * (s.length / 2.0 + 1.5), 0.8, GHOST, String::new(), true); } }
-    for s in c.guide.sites.iter().filter(|s| seen(s.part) && !s.model) { if let Some((p, _)) = pins::stop(c, s) { d.spot(Spot::Pin(s.n, false), p, 1.0, PIN, String::new(), true); } }
 }
 
 // --- Gestures
@@ -66,7 +70,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
         Tool::Screw(_) => app.pick_where(ray, |o| matches!(o.role, Role::Bone | Role::Segment)),
         Tool::Rest => app.pick_where(ray, |o| o.role == Role::Bone),
         Tool::Arm(model) => { let id = arm_from(app.case(), *model)?; app.pick_where(ray, |o| o.id == id) }
-        _ => { let id = target(app)?; app.pick_where(ray, |o| o.id == id) }
+        _ => { let id = worked(app)?; app.pick_where(ray, |o| o.id == id) }
     }
 }
 fn arm_from(c: &Case, model: bool) -> Option<Id> { if model { pins::waiting(c, true)?.cap } else { pins::cap(c) } }
@@ -133,7 +137,7 @@ pub fn click(app: &mut App, h: Hit) {
         Tool::Bar(None) => app.tool = Tool::Bar(Some((h.at, h.normal))),
         Tool::Bar(Some(a)) => if app.tell("Renfort", |c| guide::add_bar(c, part, a, (h.at, h.normal))) { app.tool = Tool::Bar(None); },
         // It appears where one clicked, then follows the mouse in the plane until the next click.
-        Tool::Female(None) => if pins::slide_plane(app.case(), part).is_none() { app.warn("Il faut le trait d'ostéotomie (panneau Ostéotomie)"); } else {
+        Tool::Female(None) => if pins::slide_plane(app.case(), part).is_none() { app.warn("Il faut le trait d'ostéotomie (panneau Ostéotomie)"); } else if let Some(e) = pins::draft(app.case(), part, h.at).err() { app.warn(e); } else {
             app.tool = Tool::Female(Some(part));
             if let Some(f) = pins::foot_at(app.case(), part, h.at, h.normal) && let Ok(s) = pins::draft(app.case(), part, f) { app.ui.more.shop.foot = f; app.ui.more.shop.ghost = pins::ghost(app.case(), &s).into_iter().map(Arc::new).collect(); }
         },
@@ -216,8 +220,9 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Trim => format!("Coupe : glissez une ligne à travers la pièce. Le plus petit côté est enlevé{end}"),
         Tool::Bar(None) => format!("Renfort : cliquez le premier point{end}"),
         Tool::Bar(Some(_)) => "Renfort : cliquez le deuxième point   ·   Retour : reprendre".into(),
+        Tool::Female(None) if app.active == Section::Model => format!("Pin : cliquez sur la paroi du modèle du bas{end}"),
         Tool::Female(None) => format!("Pin femelle : cliquez sur le bord du guide{end}"),
-        Tool::Female(Some(_)) => "Pin femelle : glissez dans le plan du trait, cliquez pour la fixer   ·   Retour : reprendre".into(),
+        Tool::Female(Some(_)) => "Pin femelle : glissez dans son plan, cliquez pour la fixer   ·   Retour : reprendre".into(),
         Tool::Arm(m) => format!("Bras de {} : cliquez son départ sur {}{end}", pins::waiting(app.case(), *m)?.name(), app.case().at(arm_from(app.case(), *m))?.name),
         Tool::Rest => format!("Appui osseux : cliquez sur l'os, au-dessus du trait, sous un bras{end}"),
         _ => return None,
@@ -260,14 +265,14 @@ pub fn lasso(app: &mut App, loop_: &[Vec2], add: bool) {
 
 // --- Panel
 
-fn fold(ui: &mut Panel, title: &str, open: bool, body: impl FnOnce(&mut Panel)) {
+pub fn fold(ui: &mut Panel, title: &str, open: bool, body: impl FnOnce(&mut Panel)) {
     eframe::egui::Frame::NONE.fill(eframe::egui::Color32::from_gray(38)).corner_radius(5.0).inner_margin(6.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         CollapsingHeader::new(RichText::new(title).strong()).id_salt((title, open)).default_open(open).show_unindented(ui, body);
     });
 }
 fn take(app: &mut App, t: Tool) { app.stop_brush(); let on = std::mem::discriminant(&app.tool) != std::mem::discriminant(&t); app.tool = if on { t } else { Tool::None }; app.ui.more.shop.ghost.clear(); app.redraw(); }
-fn tool(app: &mut App, ui: &mut Panel, label: &str, tip: &str, t: Tool) { let on = std::mem::discriminant(&app.tool) == std::mem::discriminant(&t); if ui.add(Button::new(label).selected(on)).on_hover_text(tip).clicked() { take(app, t); } }
+pub fn tool(app: &mut App, ui: &mut Panel, label: &str, tip: &str, t: Tool) { let on = std::mem::discriminant(&app.tool) == std::mem::discriminant(&t); if ui.add(Button::new(label).selected(on)).on_hover_text(tip).clicked() { take(app, t); } }
 
 pub fn panel(app: &mut App, ui: &mut Panel) {
     let id = target(app);

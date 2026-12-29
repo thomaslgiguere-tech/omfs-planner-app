@@ -142,7 +142,7 @@ impl App {
             Some("trim") => { self.stop_brush(); self.tool = Tool::Trim; }
             Some("bar") => { self.stop_brush(); self.tool = Tool::Bar(None); }
             Some("female") => { self.stop_brush(); self.tool = Tool::Female(None); }
-            Some("arm") => { self.stop_brush(); self.tool = Tool::Arm(false); }
+            Some("arm") => { self.stop_brush(); self.tool = Tool::Arm(self.active == crate::app::Section::Model); }
             Some("rest") => { self.stop_brush(); self.tool = Tool::Rest; }
             _ => {}
         }

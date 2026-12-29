@@ -263,25 +263,36 @@ fn in_the_way(m: &Mesh, at: DVec3, axis: DVec3, p: &Settings) -> bool {
 /// The axis of a female for a click on the guide (patient coordinates): its boss just sinks into the clicked face.
 pub fn foot_at(case: &Case, part: Id, click: DVec3, normal: DVec3) -> Option<DVec3> {
     let o = case.get(part)?;
-    let n = o.pose.transform_vector3(plane_on(case, o)?.1);
+    let n = slide_plane(case, part)?.1;
     let p = &case.guide.pins;
+    if o.role == Role::Model {
+        // On the base plane, beside the wall clicked on.
+        let (q, out) = (slide_plane(case, part)?.0, normal - n * normal.dot(n));
+        let side = if out.length() > 0.5 { out.normalize() * (p.base / 2.0 + p.wall) } else { DVec3::ZERO };
+        return Some(click - n * (click - q).dot(n) + side);
+    }
     Some(click + (normal - n * normal.dot(n)).normalize_or_zero() * (p.base / 2.0 + p.wall - p.embed))
 }
 /// The plane where a female slides, in patient coordinates.
-pub fn slide_plane(case: &Case, part: Id) -> Option<(DVec3, DVec3)> { let o = case.get(part)?; let (p, n) = plane_on(case, o)?; Some((o.pose.transform_point3(p), o.pose.transform_vector3(n))) }
+pub fn slide_plane(case: &Case, part: Id) -> Option<(DVec3, DVec3)> { let o = case.get(part)?; if o.role == Role::Model { return crate::model::floor(case, part); } let (p, n) = plane_on(case, o)?; Some((o.pose.transform_point3(p), o.pose.transform_vector3(n))) }
 
 fn number(case: &Case, model: bool) -> u32 { (1..).find(|n| !case.guide.sites.iter().any(|s| s.n == *n && s.model == model)).unwrap() }
 
 /// A female not placed yet, to be shown under the mouse.
 pub fn draft(case: &Case, part: Id, foot: DVec3) -> Result<Site, String> {
     let o = case.get(part).ok_or("Choisissez le guide")?;
+    if o.role == Role::Model {
+        let upper = crate::model::pin_models(case).1.ok_or("Créez d'abord le modèle du haut")?;
+        return draft_model(case, part, upper, foot, crate::model::floor(case, part).ok_or("Modèle introuvable")?.1);
+    }
     let (_, up) = plane_on(case, o).ok_or("Il faut le trait d'ostéotomie (panneau Ostéotomie)")?;
     Ok(Site { n: number(case, false), part, foot: o.pose.inverse().transform_point3(foot), up, ..Default::default() })
 }
 /// The same standing on a model's base plane (point on it, direction to the teeth, on the model).
 pub fn draft_model(case: &Case, lower: Id, upper: Id, foot: DVec3, up: DVec3) -> Result<Site, String> {
     let o = case.get(lower).ok_or("Choisissez le modèle du bas")?;
-    Ok(Site { n: number(case, true), model: true, part: lower, foot: o.pose.inverse().transform_point3(foot), up, cap: Some(upper), ..Default::default() })
+    let to = o.pose.inverse();
+    Ok(Site { n: number(case, true), model: true, part: lower, foot: to.transform_point3(foot), up: to.transform_vector3(up).normalize(), cap: Some(upper), ..Default::default() })
 }
 /// Its shape in patient coordinates.
 pub fn ghost(case: &Case, s: &Site) -> Vec<Mesh> {

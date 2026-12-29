@@ -155,6 +155,14 @@ pub static ALL: &[Command] = commands! {
     "fixation_hole" "Trou de fixation" "object, at, normal" |c, _, a| { let id = a.object(c, "object")?; guide::add_fixation(c, id, a.point("at")?, a.point("normal")?) };
     "irrigation_hole" "Trou d'irrigation" "object, a, b" |c, _, a| { let id = a.object(c, "object")?; guide::add_irrigation(c, id, a.point("a")?, a.point("b")?) };
     "reinforce" "Renforcer entre deux points" "object, a, na (normale), b, nb" |c, _, a| { let id = a.object(c, "object")?; guide::add_bar(c, id, (a.point("a")?, a.point("na")?), (a.point("b")?, a.point("nb")?)) };
+    "model_make" "Créer le modèle" "object (scan), height mm, palate, bar, flip" |c, p, a| {
+        let id = a.object(c, "object")?;
+        crate::model::set(c, id, |d| { if let Ok(h) = a.num("height") { d.height = h; } for (k, v) in [("palate", &mut d.palate), ("bar", &mut d.bar), ("flip", &mut d.flip)] { if *a.0.get(k) != Json::Null { *v = a.flag(k); } } });
+        crate::model::make(c, id, p)
+    };
+    "model_merge" "Fusionner dents + os" "" |c, p, _| crate::model::merge(c, p);
+    "bite_check" "Vérifier l'occlusion (STL Bite)" "" |c, p, _| crate::model::check_bite(c, p);
+    "model_pin" "Femelle sur le modèle du bas" "at" |c, _, a| { let (l, u) = crate::model::pin_models(c); let (l, u) = (l.ok_or("Créez d'abord le modèle du bas")?, u.ok_or("Créez d'abord le modèle du haut")?); let up = crate::model::floor(c, l).ok_or("Modèle introuvable")?.1; let s = pins::draft_model(c, l, u, a.point("at")?, up)?; pins::add(c, s) };
     "pin" "Ajouter une pin femelle" "object (guide), at, normal" |c, _, a| { let id = a.object(c, "object")?; let f = pins::foot_at(c, id, a.point("at")?, a.point("normal")?).ok_or("Il faut le trait d'ostéotomie")?; let s = pins::draft(c, id, f)?; pins::add(c, s) };
     "pin_slide" "Glisser une pin" "n, at, model" |c, _, a| { pins::slide(c, a.num("n")? as u32, a.flag("model"), a.point("at")?); Ok(String::new()) };
     "pin_arm" "Bras depuis la chape" "n, object (chape), at, normal, model" |c, _, a| { let id = a.object(c, "object")?; pins::set_arm(c, a.num("n")? as u32, a.flag("model"), id, a.point("at")?, a.point("normal")?) };

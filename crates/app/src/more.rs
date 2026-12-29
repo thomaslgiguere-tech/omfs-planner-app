@@ -15,6 +15,8 @@ pub struct Ui {
     pub bite: crate::bite::Ui,
     pub splint: crate::splints::Ui,
     pub shop: crate::workshop::Ui,
+    /// The model whose settings changed: made again when the hand lets go.
+    pub remake: Option<Id>,
     /// Scan whose distance map is shown.
     pub map: Option<Id>,
     map_kept: Option<(u64, Id, Vec<(Arc<Mesh>, [f32; 4])>)>,
@@ -24,6 +26,7 @@ pub fn decor(app: &App, d: &mut Decor) {
     crate::bite::decor(app, d);
     crate::splints::decor(app, d);
     crate::workshop::decor(app, d);
+    crate::models::decor(app, d);
     let case = app.case();
     if app.active == Section::Registration {
         for r in &case.registrations {
@@ -48,6 +51,7 @@ pub fn panels(app: &mut App, ui: &mut Panel) {
     use crate::panels::section;
     section(app, ui, Section::Occlusion, "Assise de l'occlusion", crate::bite::panel);
     section(app, ui, Section::Splint, "Splint et chape", crate::splints::splint);
+    section(app, ui, Section::Model, "Création de modèle", crate::models::panel);
     section(app, ui, Section::Text, "Texte (gravure ou relief)", crate::splints::text);
     section(app, ui, Section::Guide, "Mode création (guide)", crate::workshop::panel);
 }

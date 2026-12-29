@@ -78,7 +78,7 @@ pub fn close(v: &[Vec3], tris: &[[u32; 3]]) -> Result<Repaired, String> {
 }
 
 /// Least-area triangulation of a ring (small rings only: cubic time).
-fn fill(v: &[Vec3], ring: &[u32], out: &mut Vec<[u32; 3]>) {
+pub(crate) fn fill(v: &[Vec3], ring: &[u32], out: &mut Vec<[u32; 3]>) {
     let n = ring.len();
     if n < 3 { return; } // two edges back to back: they already answer each other
     let p = |i: usize| v[ring[i] as usize];

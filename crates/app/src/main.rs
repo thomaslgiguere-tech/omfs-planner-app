@@ -7,6 +7,7 @@ mod camera;
 mod decor;
 mod gpu;
 mod grab;
+mod models;
 mod more;
 mod panels;
 mod remote;
