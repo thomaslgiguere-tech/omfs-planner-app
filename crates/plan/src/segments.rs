@@ -591,6 +591,7 @@ pub fn carry(case: &mut Case, p: &Progress) -> Result<String, String> {
     let n = made.len();
     case.occlusion.bony = made;
     movement::apply(case, bone);
+    if case.occlusion.record.is_some() { occlusion::show_rest(case); }
     Ok(format!("{n} segments osseux{}", if case.occlusion.record.is_none() { " ; validez l'occlusion pour les placer" } else { ", placés selon l'occlusion validée" }))
 }
 

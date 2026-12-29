@@ -127,6 +127,7 @@ pub fn show_rest(case: &mut Case) {
     // Once locked in, the arches are only the set-up: beside the plan they would show a place the bones do not have.
     if case.occlusion.record.is_some() {
         for id in [case.occlusion.upper, case.occlusion.lower].into_iter().flatten() { if registration::partners(case, id).0.is_some() && let Some(o) = case.get_mut(id) { o.visible = false; } }
+        if !case.occlusion.bony.is_empty() { for id in case.occlusion.segments.iter().map(|s| s.id).collect::<Vec<_>>() { if let Some(o) = case.get_mut(id) { o.visible = false; } } }
     }
 }
 pub fn restore_borders(case: &mut Case) {

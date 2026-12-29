@@ -230,7 +230,7 @@ impl App {
                         self.say(said);
                         if first { self.settle(); }
                     }
-                    (Ok((case, said)), After::Opened(path)) => { self.editor = Editor::new(case); self.path = Some(path); self.selected = None; self.session = None; self.tool = Tool::None; self.brush = None; self.say(said); self.settle(); }
+                    (Ok((case, said)), After::Opened(path)) => { self.ui.more.bite.springs = case.occlusion.record.is_none(); self.editor = Editor::new(case); self.path = Some(path); self.selected = None; self.session = None; self.tool = Tool::None; self.brush = None; self.say(said); self.settle(); }
                     (Ok((_, said)), After::Saved(path, version)) => { self.path = Some(path); self.editor.saved = version; self.say(said); }
                     (Err(e), _) => self.warn(e),
                 }
