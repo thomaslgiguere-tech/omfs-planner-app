@@ -48,7 +48,8 @@ record! {
 }
 
 pub fn is_upper(name: &str) -> bool { let n = name.to_lowercase(); ["haut", "upper", "maxill", "sup"].iter().any(|w| n.contains(w)) }
-pub fn is_lower(name: &str) -> bool { let n = name.to_lowercase(); ["bas", "lower", "mandib", "inf"].iter().any(|w| n.contains(w)) }
+/// « Base du crâne » is not « bas ».
+pub fn is_lower(name: &str) -> bool { let n = name.to_lowercase().replace("base", ""); ["bas", "lower", "mandib", "inf"].iter().any(|w| n.contains(w)) }
 
 /// The bone a cut goes through: the one chosen, else the usual names of the segmentation.
 pub fn bone(case: &Case, upper: bool) -> Option<&Object> {
