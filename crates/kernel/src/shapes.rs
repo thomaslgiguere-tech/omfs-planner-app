@@ -29,9 +29,20 @@ pub fn ball(center: Vec3, n: usize, radius: impl Fn(Vec3) -> f32) -> Mesh {
 pub fn bumpy_ball(center: Vec3, n: usize) -> Mesh { ball(center, n, bump) }
 pub fn sphere(center: Vec3, radius: f32, n: usize) -> Mesh { ball(center, n, |_| radius) }
 
+/// Two directions across an axis, the same as the add-on's pins: the facets of round parts then fall at the same places.
+pub fn across(axis: DVec3) -> (DVec3, DVec3) {
+    let u = axis.cross(if axis.x.abs() < 0.9 { DVec3::X } else { DVec3::Y }).normalize();
+    (u, axis.cross(u))
+}
+/// The same for its cylinders, the second one kept as upright as can be (Blender's "track to").
+pub fn upright(axis: DVec3) -> (DVec3, DVec3) {
+    let v = (DVec3::Z - axis * axis.z).try_normalize().filter(|_| axis.z.abs() < 1.0 - 1e-12).unwrap_or(DVec3::Y);
+    (v.cross(axis), v)
+}
+
 /// Straight tube or cone frustum between two points.
 pub fn cone(a: DVec3, b: DVec3, ra: f64, rb: f64, sides: usize) -> Mesh {
-    let (u, v) = (b - a).normalize().any_orthonormal_pair();
+    let (u, v) = upright((b - a).normalize());
     let ring = |c: DVec3, r: f64, k: usize| { let t = k as f64 / sides as f64 * std::f64::consts::TAU; (c + (u * t.cos() + v * t.sin()) * r).as_vec3() };
     let mut verts: Vec<Vec3> = (0..sides).map(|k| ring(a, ra, k)).chain((0..sides).map(|k| ring(b, rb, k))).collect();
     verts.extend([a.as_vec3(), b.as_vec3()]);
@@ -76,7 +87,7 @@ pub fn prism(top: &[DVec3], bottom: &[DVec3]) -> Mesh {
 pub fn tube(path: &[DVec3], radius: impl Fn(usize) -> f64, sides: usize) -> Mesh {
     let n = path.len();
     let dir = |i: usize| (path[(i + 1).min(n - 1)] - path[i.max(1) - 1]).normalize();
-    let mut u = dir(0).any_orthonormal_vector();
+    let mut u = across(dir(0)).0;
     let (mut verts, mut tris) = (Vec::new(), Vec::new());
     for i in 0..n {
         let d = dir(i);

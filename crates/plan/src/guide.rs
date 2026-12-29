@@ -396,7 +396,7 @@ pub fn strut(m: &Mesh, b: &Bar) -> Mesh {
     let (r, fillet) = (b.diameter / 2.0, REINFORCE_FILLET);
     let length = b.a.distance(b.b);
     let u = (b.b - b.a) / length;
-    let (v, w) = u.any_orthonormal_pair();
+    let (v, w) = shapes::across(u);
     let flare = (r + fillet).min(length / 2.0);
     let k = ((flare / REINFORCE_RING_STEP).ceil() as usize).max(4);
     let mut at: Vec<f64> = (0..=k).map(|i| flare * i as f64 / k as f64).collect();
@@ -437,7 +437,7 @@ pub fn add_bar(case: &mut Case, part: Id, (a, na): (DVec3, DVec3), (b, nb): (DVe
     let mut bar = Bar { part, a: to.transform_point3(a), b: to.transform_point3(b), na: dir(na), nb: dir(nb), diameter: case.guide.bar, ..Default::default() };
     // The tube itself, where it stands, against the clicked face.
     let (m, r) = (parts::base(o), bar.diameter / 2.0);
-    let (v, w) = (bar.b - bar.a).normalize().any_orthonormal_pair();
+    let (v, w) = shapes::across((bar.b - bar.a).normalize());
     let over = |p: DVec3, n: DVec3| (0..24).filter(|k| { let a = *k as f64 / 24.0 * std::f64::consts::TAU; turned_like(m, p + (v * a.cos() + w * a.sin()) * r, n, r + REINFORCE_FILLET + 1.0).is_none() }).count() as f64 / 24.0 > 0.05;
     let past = over(bar.a, bar.na) || over(bar.b, bar.nb);
     bar.n = case.guide.number();

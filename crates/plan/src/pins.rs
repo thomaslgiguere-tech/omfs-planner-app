@@ -60,9 +60,7 @@ pub struct Made {
 }
 
 fn revolve(profile: &[(f64, f64)], at: DVec3, axis: DVec3) -> Mesh {
-    let (u, v) = axis.any_orthonormal_pair();
-    // The pair turned so that u, v, axis are right-handed whatever the axis.
-    let v = if u.cross(v).dot(axis) < 0.0 { -v } else { v };
+    let (u, v) = shapes::across(axis);
     let mut verts = vec![];
     for (h, r) in profile { for k in 0..SIDES { let a = k as f64 / SIDES as f64 * std::f64::consts::TAU; verts.push((at + axis * *h + (u * a.cos() + v * a.sin()) * *r).as_vec3()); } }
     let rings = profile.len();
@@ -142,7 +140,7 @@ fn rest(case: &Case, s: &Site) -> Result<Mesh, String> {
     if length < r { return Err("le bras touche déjà l'os à cet endroit".into()); }
     let down = (to - path[i]) / length;
     let tangent = path[(i + 1).min(path.len() - 1)] - path[i.max(1) - 1];
-    let across = tangent.cross(down).try_normalize().unwrap_or_else(|| down.any_orthonormal_vector());
+    let across = tangent.cross(down).try_normalize().unwrap_or_else(|| shapes::across(down).0);
     let forward = across.cross(down);
     let top = path[i] - down * 0.3 * r; // past the middle line: no tangent contact with the tube
     let n = ((2.0 * r / BONE_REST_GRID).ceil() as usize).max(2) + 1;
@@ -168,7 +166,7 @@ fn rest(case: &Case, s: &Site) -> Result<Mesh, String> {
     for a in 0..n - 1 {
         for b in 0..m - 1 {
             let [p, q, r, s] = [id(a, b), id(a + 1, b), id(a + 1, b + 1), id(a, b + 1)];
-            tris.extend([[p, q, r], [p, r, s], [r + k, q + k, p + k], [s + k, r + k, p + k]]);
+            tris.extend([[p, q, r], [p, r, s], [s + k, r + k, q + k], [s + k, q + k, p + k]]); // the foot split as the add-on does
         }
     }
     for (a, b) in kernel::repair::open_edges(&tris[..].iter().filter(|t| t[0] < k).copied().collect::<Vec<_>>()) { tris.extend([[b, a, a + k], [b, a + k, b + k]]); }
@@ -227,7 +225,7 @@ pub fn made(case: &Case) -> Made {
         if near < PIN_BRACE_BONE_CLEARANCE { out.said.push(format!("{name} à {} mm de l'os : déplacez-le le long des bras", fr(near.max(0.0), 1))); }
         let to = cap.pose.inverse();
         if let Some(c) = out.on_cap.iter_mut().find(|c| c.0 == cap.id) { c.1.push((a.part, Rod { a: x, b: y, d: p.brace })); }
-        out.pieces.push((cap.id, format!("renfort bras {}-{}", a.n, b.n), name, Kind::Join, true, shapes::cone(to.transform_point3(x), to.transform_point3(y), p.brace / 2.0, p.brace / 2.0, SIDES)));
+        out.pieces.push((cap.id, format!("renfort bras {}-{}", a.n, b.n), name, Kind::Join, true, shapes::tube(&[to.transform_point3(x), to.transform_point3(y)], |_| p.brace / 2.0, SIDES)));
     } }
     out
 }
@@ -240,7 +238,7 @@ fn stem_on(case: &Case, o: &Object, s: &Site) -> Option<Mesh> {
     if s.model {
         let from = s.foot + axis * p.stem / 2.0;
         let (end, gap) = reach_to(m, from, axis);
-        return (gap > 1e-6).then(|| shapes::cone(from, end, p.stem / 2.0, p.stem / 2.0, SIDES));
+        return (gap > 1e-6).then(|| shapes::tube(&[from, end], |_| p.stem / 2.0, SIDES));
     }
     let (depth, half) = (p.cone + p.floor, p.base / 2.0 + p.wall);
     let from = at - axis * depth / 2.0;
