@@ -602,7 +602,7 @@ mod tests {
         assert!((bumps(&s).1 - start.1).abs() < 1e-5);
     }
 
-    /// Against strokes made by Blender itself: STROKES=<folder> cargo test -- --ignored (see essais/vue_3d/blender_pinceaux.py).
+    /// Against strokes made by Blender itself: STROKES=<folder> cargo test -- --ignored (see essais/vue_3d/blender_pinceaux_atelier.py).
     #[test]
     #[ignore]
     fn same_as_blender() {
