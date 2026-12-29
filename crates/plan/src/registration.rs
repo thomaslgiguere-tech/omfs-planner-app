@@ -67,7 +67,8 @@ pub fn partners(case: &Case, scan: Id) -> (Option<Id>, Option<Id>) {
     // Teeth named after the other arch are never proposed.
     let named = |o: &&Object| { let n = o.name.to_lowercase(); ["haut", "sup", "upper", "max", "bas", "inf", "lower", "mand"].iter().any(|w| n.contains(w)) };
     let teeth = r.teeth.or_else(|| case.of_role(Role::Teeth).find(of_arch).or_else(|| case.of_role(Role::Teeth).find(|o| !named(o))).map(|o| o.id));
-    let bone = r.bone.or_else(|| { let t = case.at(teeth)?; case.of_role(Role::Bone).filter(|b| shared(b, t) > 0.0).max_by(|a, b| shared(a, t).total_cmp(&shared(b, t))).map(|o| o.id) });
+    // Closed mouth: the box of the mandible, up to the coronoids, also holds the upper teeth.
+    let bone = r.bone.or_else(|| { let t = case.at(teeth)?; case.of_role(Role::Bone).filter(|b| shared(b, t) > 0.0 && !if upper { crate::ortho::is_lower(&b.name) } else { crate::ortho::is_upper(&b.name) }).max_by(|a, b| shared(a, t).total_cmp(&shared(b, t))).map(|o| o.id) });
     (teeth, bone)
 }
 
@@ -270,6 +271,16 @@ pub mod tests {
         let away = DAffine3::from_rotation_translation(DQuat::from_axis_angle(DVec3::new(0.3, 1.0, 0.4).normalize(), 0.7), DVec3::new(60.0, 12.0, -40.0));
         let id = c.add("Empreinte du bas", Role::Scan, scan.moved(&away)).id;
         (c, id, away)
+    }
+
+    /// The mouth closed, the mandible's box also holds the upper teeth.
+    #[test]
+    fn the_upper_scan_does_not_take_the_mandible() {
+        let (mut c, _, _) = arch();
+        let teeth = c.add("Dents du haut", Role::Teeth, sphere(Vec3::new(0.0, -20.0, -8.0), 4.0, 12)).id;
+        let bone = c.add("Maxillaire", Role::Bone, sphere(Vec3::new(0.0, -20.0, -3.0), 5.0, 12)).id;
+        let scan = c.add("Empreinte du haut", Role::Scan, sphere(Vec3::ZERO, 4.0, 12)).id;
+        assert_eq!(partners(&c, scan), (Some(teeth), Some(bone)));
     }
 
     #[test]

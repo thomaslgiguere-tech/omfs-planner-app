@@ -581,7 +581,9 @@ impl App {
                     else if self.tool == Tool::Cuts { crate::bite::click_cut(self, from); }
                     else if crate::workshop::free(&self.tool) { crate::workshop::click_free(self, from); }
                     else if self.tool != Tool::None {
-                        if let Some(h) = tools::aim(self, from) { tools::click(self, h); } else if self.tool.needs_surface() { self.warn("Cliquez sur une surface visible"); }
+                        // A near miss, such as the gap between two incisors, takes the surface beside it.
+                        let near = || [4.0, 8.0].into_iter().find_map(|r| (0..8).find_map(|k| tools::aim(self, from + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r)));
+                        if let Some(h) = tools::aim(self, from).or_else(near) { tools::click(self, h); } else if self.tool.needs_surface() { self.warn("Cliquez sur une surface visible"); }
                     } else if self.brush.is_none() {
                         // Like Blender: what is locked lets the click through.
                         let hit = self.pick_where(self.cam.ray(from, self.view_size()), |o| !o.locked).map(|h| h.object);
