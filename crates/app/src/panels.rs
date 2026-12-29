@@ -101,7 +101,7 @@ pub fn section(app: &mut App, ui: &mut Panel, s: Section, title: &str, body: fn(
     if !open { return; }
     let shown = egui::Frame::NONE.inner_margin(egui::Margin { left: 6, right: 6, top: 4, bottom: 8 }).show(ui, |ui| ui.push_id(title, |ui| body(app, ui)));
     // A press anywhere in it makes it the active one.
-    if ui.input(|i| i.pointer.any_pressed()) && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| shown.response.rect.contains(p)) && app.bare_panel(ui) { app.enter(s); }
+    if ui.input(|i| i.pointer.any_pressed()) && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| shown.response.rect.intersect(ui.clip_rect()).contains(p)) && app.bare_panel(ui) { app.enter(s); }
 }
 
 impl App {
