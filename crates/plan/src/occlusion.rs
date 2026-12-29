@@ -275,10 +275,10 @@ pub fn band(d: f32) -> usize {
     if d.is_nan() { 6 } else if -d > c { 0 } else if -d > b { 1 } else if -d > a { 2 } else if d < 0.0 { 3 } else if d < OCC_CONTACT { 4 } else if d < OCC_GAP_FAR { 5 } else { 6 }
 }
 
-fn areas(m: &Mesh) -> Vec<f64> { let mut a = vec![0.0; m.verts.len()]; for (i, t) in m.tris.iter().enumerate() { let s = m.cross(i as u32).length() as f64 / 6.0; for v in t { a[*v as usize] += s; } } a }
+pub fn areas(m: &Mesh) -> Vec<f64> { let mut a = vec![0.0; m.verts.len()]; for (i, t) in m.tris.iter().enumerate() { let s = m.cross(i as u32).length() as f64 / 6.0; for v in t { a[*v as usize] += s; } } a }
 
 /// Deepest overlap reached over a real area: a lone spike of a scan does not count.
-fn robust(l: &mut Vec<(f64, f64)>) -> f64 {
+pub fn robust(l: &mut Vec<(f64, f64)>) -> f64 {
     l.retain(|x| x.0 < 0.0);
     l.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut sum = 0.0;

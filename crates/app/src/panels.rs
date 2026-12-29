@@ -68,6 +68,7 @@ pub fn all(app: &mut App, ui: &mut Panel) {
             section(app, ui, Section::Ortho, "Ostéotomies orthognathiques", ortho_panel);
             section(app, ui, Section::Lefort, "Mouvement du Le Fort", lefort);
             section(app, ui, Section::Condyle, "Rotation condylienne", condyle_panel);
+            section(app, ui, Section::Intermediate, "Splint intermédiaire", crate::splints::step);
             section(app, ui, Section::Ceph, "Céphalométrie du plan", ceph_panel);
             crate::more::panels(app, ui);
             section(app, ui, Section::Assistant, "Assistant IA (MCP)", assistant);

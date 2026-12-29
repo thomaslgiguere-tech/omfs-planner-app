@@ -13,6 +13,7 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Ui {
     pub bite: crate::bite::Ui,
+    pub splint: crate::splints::Ui,
     /// Scan whose distance map is shown.
     pub map: Option<Id>,
     map_kept: Option<(u64, Id, Vec<(Arc<Mesh>, [f32; 4])>)>,
@@ -20,6 +21,7 @@ pub struct Ui {
 
 pub fn decor(app: &App, d: &mut Decor) {
     crate::bite::decor(app, d);
+    crate::splints::decor(app, d);
     let case = app.case();
     if app.active == Section::Registration {
         for r in &case.registrations {
@@ -43,9 +45,16 @@ pub fn decor(app: &App, d: &mut Decor) {
 pub fn panels(app: &mut App, ui: &mut Panel) {
     use crate::panels::section;
     section(app, ui, Section::Occlusion, "Assise de l'occlusion", crate::bite::panel);
+    section(app, ui, Section::Splint, "Splint et chape", crate::splints::splint);
+    section(app, ui, Section::Text, "Texte (gravure ou relief)", crate::splints::text);
 }
 
-pub fn comma(t: String) -> String { t.replace('.', ",") }
+/// Decimal commas; full stops stay.
+pub fn comma(t: String) -> String {
+    let b = t.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    t.char_indices().map(|(i, c)| if c == '.' && i > 0 && digit(i - 1) && digit(i + 1) { ',' } else { c }).collect()
+}
 
 pub fn registration(app: &mut App, ui: &mut Panel) {
     let scans: Vec<(Id, String)> = app.case().of_role(Role::Scan).map(|o| (o.id, o.name.clone())).collect();
@@ -124,7 +133,7 @@ fn one_scan(app: &mut App, ui: &mut Panel, id: Id) {
     if ui.add_enabled(ready, plan_button("Canner la position dentaire initiale")).on_hover_text("La place trouvée devient sa position zéro, pour l'occlusion et les mouvements. La forme ne change pas").clicked() { app.tool = Tool::None; app.stop_brush(); app.ui.more.map = None; app.tell("Canner la position dentaire", |c| registration::freeze(c, id)); }
 }
 
-fn plan_button(t: &str) -> eframe::egui::Button<'static> { eframe::egui::Button::new(RichText::new(t.to_string()).color(Color32::from_gray(230))) }
+pub fn plan_button(t: &str) -> eframe::egui::Button<'static> { eframe::egui::Button::new(RichText::new(t.to_string()).color(Color32::from_gray(230))) }
 
 pub fn look_at(app: &mut App, id: Id) {
     let Some(o) = app.case().get(id) else { return };

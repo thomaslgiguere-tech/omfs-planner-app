@@ -167,6 +167,14 @@ impl Gpu {
 
     pub fn upload(&self, m: &Mesh, zones: Option<&[f32]>) -> GpuMesh { self.upload_parts(&m.verts, m.normals(), zones, &m.tris) }
 
+    /// A made part: its cut edges stay sharp.
+    pub fn upload_crisp(&self, m: &Mesh, zones: Option<&[f32]>) -> GpuMesh {
+        let (from, normals, tris) = kernel::topology::crisp(m, 30.0);
+        let pos: Vec<Vec3> = from.iter().map(|i| m.verts[*i as usize]).collect();
+        let zones: Option<Vec<f32>> = zones.map(|z| from.iter().map(|i| z[*i as usize]).collect());
+        self.upload_parts(&pos, &normals, zones.as_deref(), &tris)
+    }
+
     pub fn upload_sculpt(&self, s: &Sculpt) -> GpuMesh {
         let mut g = self.upload_parts(&s.pos, &s.normals, Some(&s.mask), &s.tris);
         g.zone = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&s.zone), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST }));

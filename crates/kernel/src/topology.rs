@@ -24,6 +24,41 @@ impl Lists {
 /// Vertex -> triangles.
 pub fn faces(n: usize, tris: &[Tri]) -> Lists { Lists::new(n, tris.iter().enumerate().flat_map(|(i, t)| t.map(|v| (v, i as u32)))) }
 
+/// For the eye: a surface whose edges sharper than `angle` stay sharp, the rest smooth.
+/// (the vertex each one comes from, normals, triangles)
+pub fn crisp(m: &crate::Mesh, angle: f32) -> (Vec<u32>, Vec<crate::glam::Vec3>, Vec<Tri>) {
+    use crate::glam::Vec3;
+    let limit = angle.to_radians().cos();
+    let around = faces(m.verts.len(), &m.tris);
+    let flat: Vec<Vec3> = (0..m.tris.len() as u32).into_par_iter().map(|t| m.cross(t).normalize_or_zero()).collect();
+    // A thin sliver weighs by its angle at the vertex, not by being there.
+    let weight = |t: u32, v: u32| {
+        let t = m.tris[t as usize];
+        let k = t.iter().position(|x| *x == v).unwrap();
+        let [a, b, c] = [0, 1, 2].map(|i| m.verts[t[(k + i) % 3] as usize]);
+        (b - a).normalize_or_zero().dot((c - a).normalize_or_zero()).clamp(-1.0, 1.0).acos()
+    };
+    let split: Vec<Vec<(Vec3, Vec<u32>)>> = (0..m.verts.len() as u32).into_par_iter().map(|v| {
+        let l = around.of(v);
+        let smooth = |t: u32| l.iter().filter(|x| flat[**x as usize].dot(flat[t as usize]) > limit).map(|x| flat[*x as usize] * weight(*x, v)).sum::<Vec3>().normalize_or(flat[t as usize]);
+        let mut out: Vec<(Vec3, Vec<u32>)> = vec![];
+        for t in l {
+            let n = smooth(*t);
+            match out.iter_mut().find(|o| o.0.dot(n) > 0.9999) { Some(o) => o.1.push(*t), None => out.push((n, vec![*t])) }
+        }
+        out
+    }).collect();
+    let (mut from, mut normals, mut tris) = (vec![], vec![], m.tris.clone());
+    for (v, l) in split.into_iter().enumerate() {
+        for (n, l) in l {
+            for t in l { let k = m.tris[t as usize].iter().position(|x| *x == v as u32).unwrap(); tris[t as usize][k] = from.len() as u32; }
+            from.push(v as u32);
+            normals.push(n);
+        }
+    }
+    (from, normals, tris)
+}
+
 /// Vertex -> vertices, each once.
 pub fn neighbours(n: usize, tris: &[Tri]) -> Lists {
     let f = faces(n, tris);

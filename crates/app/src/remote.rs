@@ -38,6 +38,7 @@ fn tools(gestures: bool) -> Json {
         tool("look", "Change ce que l'on regarde : panneau, objet actif, vue. Ne change pas le cas.", &[("panel", "string", "panneau à ouvrir"), ("close", "boolean", "fermer les autres panneaux"), ("select", "", "objet actif, nom ou numéro"), ("view", "string", "front, back, left, right, top, bottom"), ("center", "array", "point [x,y,z] au centre"), ("distance", "number", "distance de l'œil, mm"), ("frame", "boolean", "tout cadrer"), ("cursor", "array", "point des coupes"), ("slices", "boolean", "vues de coupe"), ("radiographs", "boolean", "radiographies dans la vue 3D"), ("section", "object", "plan de coupe : on, plane, offset, thickness, slab_only…"), ("tool", "string", "none, measure, pair, crowns : outil de souris")]),
         tool("open", "Importe ou ouvre des fichiers de cet ordinateur.", &[("paths", "array", "chemins complets")]),
         tool("save", "Enregistre le cas.", &[("path", "string", "chemin .omfs")]),
+        tool("export", "Écrit un objet en STL, à sa place dans le patient.", &[("object", "", "nom ou numéro"), ("path", "string", "chemin .stl")]),
     ];
     if gestures { l.push(tool("gesture", "Essais : joue des gestes de souris et de clavier dans la fenêtre.", &[("events", "array", "[{move:[x,y]},{down:left},{up:left},{click:[x,y]},{drag:[x,y,x2,y2]},{key:G},{text:5},{wheel:[x,y]},{drop:chemin}]")])); }
     Json::Arr(l)
@@ -104,6 +105,11 @@ impl App {
                 self.remote.waiting = Some(c.reply);
             }
             "save" => { let p = a.get("path").text().map(Into::into).or(self.path.clone()).ok_or("path attendu")?; self.notes.clear(); self.save_to(p); self.remote.waiting = Some(c.reply); }
+            "export" => {
+                let id = commands::Args(a.clone()).object(self.case(), "object")?;
+                std::fs::write(a.get("path").text().ok_or("path attendu")?, plan::parts::stl(self.case().get(id).unwrap())).map_err(|e| e.to_string())?;
+                return Ok(Some("Écrit".into()));
+            }
             "gesture" if self.remote.gestures => { self.script(a.get("events").list())?; self.remote.played = Some(c.reply); }
             t => return Err(format!("Outil inconnu : {t}")),
         }

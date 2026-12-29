@@ -1725,10 +1725,12 @@ name = "plan"
 version = "0.2.0"
 dependencies = [
  "crc32fast",
+ "epaint_default_fonts",
  "flate2",
  "glam",
  "kernel",
  "rayon",
+ "skrifa",
 ]
 
 [[package]]

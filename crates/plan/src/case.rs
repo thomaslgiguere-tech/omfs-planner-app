@@ -91,6 +91,8 @@ record! {
         pub movement: Option<crate::movement::Movement> = None,
         /// Protection and visible zones, drawn on the vertices (empty: none).
         pub zones: crate::case::Zones = Zones::default(),
+        /// A printed part: what it starts from and what is done to it (`mesh` is the result).
+        pub part: Option<crate::parts::Part> = None,
         /// Anything a tool wants to remember about it.
         pub note: Json = Json::Null,
     }
@@ -122,6 +124,8 @@ impl Object {
     pub fn center(&self) -> DVec3 { self.world(self.mesh.center()) }
     /// Its surface where it is now, in patient coordinates.
     pub fn placed(&self) -> Mesh { self.mesh.moved(&self.pose) }
+    /// The same before holes and texts.
+    pub fn placed_base(&self) -> Mesh { crate::parts::base(self).moved(&self.pose) }
     /// Nearest point of its surface to a patient point, and the outside direction there.
     pub fn nearest(&self, p: DVec3) -> (DVec3, DVec3) {
         let n = self.mesh.nearest(self.pose.inverse().transform_point3(p).as_vec3());
@@ -147,9 +151,11 @@ record! {
         pub genio: crate::genio::Genio = Default::default(),
         pub ortho: crate::ortho::Ortho = Default::default(),
         pub occlusion: crate::occlusion::Occlusion = Default::default(),
+        pub intermediate: crate::intermediate::Step = Default::default(),
         pub splint: crate::splint::Splints = Default::default(),
         pub guide: crate::guide::Workshop = Default::default(),
         pub model: crate::model::Model = Default::default(),
+        pub writing: crate::parts::Writing = Default::default(),
         pub notes: BTreeMap<String, Json> = BTreeMap::new(),
     }
 }
@@ -179,7 +185,7 @@ impl Case {
     pub fn put(&mut self, by: &str, name: &str, role: Role, mesh: impl Into<Shape>) -> &mut Object {
         if let Some(k) = self.objects.iter().position(|o| o.made_by == by) {
             let o = &mut self.objects[k];
-            (o.mesh, o.pose, o.visible, o.zones) = (mesh.into(), DAffine3::IDENTITY, true, Zones::default());
+            (o.mesh, o.pose, o.visible, o.zones, o.part) = (mesh.into(), DAffine3::IDENTITY, true, Zones::default(), None);
             return o;
         }
         let o = self.add(name, role, mesh);
@@ -193,6 +199,8 @@ impl Case {
         self.objects.retain(|o| o.id != id);
         self.registrations.retain(|r| r.scan != id);
         self.fused.retain(|f| f.teeth != id);
+        self.splint.made.retain(|m| m.id != id);
+        self.splint.cover.retain(|c| c.on != id);
         for o in &mut self.objects {
             if let Some(m) = &mut o.movement { m.followers.retain(|f| f.0 != id); }
         }

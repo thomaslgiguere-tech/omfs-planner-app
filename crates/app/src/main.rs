@@ -2,6 +2,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")] // no black console on Windows
 mod app;
 mod bite;
+mod splints;
 mod camera;
 mod decor;
 mod gpu;

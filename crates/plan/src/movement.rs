@@ -91,6 +91,7 @@ pub fn apply(case: &mut Case, id: Id) {
         crate::occlusion::place_segments(case);
         if case.ortho.in_occlusion { crate::condyle::snap(case); }
     }
+    if m.preset == Preset::Bsso { crate::intermediate::follow(case); }
     for g in guides_on(case, id) { set_guide(case, g, w); }
 }
 pub fn apply_all(case: &mut Case) {

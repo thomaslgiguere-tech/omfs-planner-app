@@ -314,8 +314,10 @@ impl App {
 
     fn start_sculpt(&mut self) {
         let Some(o) = self.object() else { return };
-        let mut sculpt = Sculpt::new(&o.mesh.verts, &o.mesh.tris);
-        if o.zones.0.len() == o.mesh.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| o.zones.0[*i as usize]).collect(); }
+        // Under its texts and holes: they are done again on the new shape.
+        let m = plan::parts::base(o);
+        let mut sculpt = Sculpt::new(&m.verts, &m.tris);
+        if o.zones.0.len() == m.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| o.zones.0[*i as usize]).collect(); }
         let gpu = self.gpu.upload_sculpt(&sculpt);
         self.session = Some(Session { id: o.id, paint: None, sculpt, gpu, undo: vec![], redo: vec![], epoch: 0 });
     }
@@ -353,17 +355,19 @@ impl App {
             let _ = self.editor.edit(what.label(), |c| { what.set(c, s.id, Zones(Arc::new(mask))); Ok(()) });
             return;
         }
-        let mut verts = o.mesh.verts.clone();
+        let m = plan::parts::base(o);
+        let mut verts = m.verts.clone();
         let mut mask = vec![0.0; verts.len()];
         for (new, old) in s.sculpt.order.iter().enumerate() { verts[*old as usize] = s.sculpt.pos[new]; mask[*old as usize] = s.sculpt.mask[new]; }
-        let same = verts == o.mesh.verts;
-        let tris = o.mesh.tris.clone();
-        let _ = self.editor.edit("Sculpter", |c| {
+        let same = verts == m.verts;
+        let tris = m.tris.clone();
+        let done = self.editor.edit("Sculpter", |c| {
             let o = c.get_mut(s.id).unwrap();
-            if !same { o.mesh = Shape::from(kernel::Mesh::new(verts, tris)); }
             o.zones = if mask.iter().any(|m| *m > 0.0) { Zones(Arc::new(mask)) } else { Zones::default() };
+            if !same { plan::parts::set_base(c, s.id, Shape::from(kernel::Mesh::new(verts, tris)))?; }
             Ok(())
         });
+        if let Err(e) = done { self.warn(format!("Sculpture non gardée : {e}")); }
     }
 
     pub fn set_masks(&mut self, f: impl Fn(f32) -> f32) {
@@ -417,6 +421,7 @@ impl eframe::App for App {
         if !dropped.is_empty() { self.take_files(dropped); }
         self.sync_scan();
         crate::bite::before_frame(self);
+        crate::splints::before_frame(self);
         self.answer_calls();
         self.events(&ctx);
         if let Some((a, b, t)) = self.anim {

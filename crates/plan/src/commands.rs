@@ -2,7 +2,7 @@
 use crate::case::{Action, Case, Id, Landmark, Measure, Object, Role};
 use crate::json::{Data, Json};
 use crate::ortho::Kind;
-use crate::{analysis, ceph, condyle, frame, genio, landmarks, movement, occlusion, ortho, registration, segments};
+use crate::{intermediate, parts, splint, analysis, ceph, condyle, frame, genio, landmarks, movement, occlusion, ortho, registration, segments};
 use kernel::Progress;
 use kernel::glam::DVec3;
 
@@ -116,6 +116,25 @@ pub static ALL: &[Command] = commands! {
     "segment_back" "Segment à sa position de départ" "object" |c, _, a| { let id = a.object(c, "object")?; segments::back(c, id); Ok(String::new()) };
     "cuts_to_bone" "Reporter les traits sur l'os" "" |c, p, _| segments::carry(c, p);
     "occlusion_validate" "Valider l'occlusion" "" |c, _, _| occlusion::validate(c);
+    "intermediate_enter" "Préparer le splint intermédiaire" "" |c, _, _| intermediate::enter(c);
+    "intermediate_leave" "Retour au plan" "" |c, _, _| { intermediate::leave(c); Ok(String::new()) };
+    "intermediate_close" "Fermer au premier contact" "" |c, _, _| intermediate::close(c);
+    "intermediate_measure" "Mesurer l'écart" "" |c, _, _| Ok(intermediate::measure(c));
+    "splint_arches" "Arcades de la gouttière" "upper, lower ou cap" |c, _, a| {
+        if a.0.get("upper") != &Json::Null { c.splint.upper = Some(a.object(c, "upper")?); }
+        if a.0.get("lower") != &Json::Null { c.splint.lower = Some(a.object(c, "lower")?); }
+        if a.0.get("cap") != &Json::Null { c.splint.cap = Some(a.object(c, "cap")?); }
+        Ok(String::new())
+    };
+    "splint_point" "Point de couverture" "object (arcade), at [x,y,z]" |c, _, a| { let id = a.object(c, "object")?; splint::cover_at(c, a.point("at")?, id, None)?; Ok(String::new()) };
+    "splint_points_clear" "Effacer les points de couverture" "" |c, _, _| { c.splint.cover.clear(); Ok(String::new()) };
+    "splint_build" "Construire le bloc" "" |c, p, _| splint::build(c, p);
+    "splint_solid" "Solidifier" "" |c, p, _| splint::solidify(c, p);
+    "wire_hole" "Trou pour fil" "object, at [x,y,z]" |c, _, a| { let id = a.object(c, "object")?; splint::wire_hole(c, id, a.point("at")?) };
+    "splint_relief" "Alléger pour l'ouverture" "object" |c, p, a| { let id = a.object(c, "object")?; splint::relieve(c, id, p) };
+    "text" "Écrire sur une pièce" "object, a [x,y,z], b [x,y,z], normal [x,y,z] ; réglages dans writing.next" |c, _, a| { let id = a.object(c, "object")?; let t = c.writing.next.clone(); parts::write(c, id, a.point("a")?, a.point("b")?, a.point("normal")?, &t) };
+    "part_step_delete" "Retirer une étape d'une pièce" "object, step" |c, _, a| { let id = a.object(c, "object")?; parts::remove(c, id, a.num("step")? as u32)?; Ok(String::new()) };
+    "part_check" "Vérifier une pièce" "object" |c, p, a| { let id = a.object(c, "object")?; let k = parts::check(c.get(id).unwrap(), p)?; Ok(format!("{} : {} arêtes ouvertes, {} triangles qui se croisent, {} morceau(x), {:.1} mm³, {} texte(s)", if k.ready() { "Prêt à imprimer" } else { "À corriger" }, k.open, k.crossings, k.pieces, k.volume, k.texts.len())) };
     "intersection" "Volume commun" "a, b" |c, p, a| { let (x, y) = (a.object(c, "a")?, a.object(c, "b")?); analysis::intersection(c, x, y, p) };
 };
 
@@ -141,7 +160,11 @@ fn set(c: &mut Case, path: &str, value: Json) -> Result<String, String> {
     let parts: Vec<&str> = path.split('.').collect();
     let (head, rest) = parts.split_first().ok_or("path vide")?;
     macro_rules! part { ($($f:ident),*) => { match *head { $(stringify!($f) => { let mut j = c.$f.save(); put(&mut j, rest, value)?; c.$f = Data::load(&j)?; })* _ => return Err(format!("Partie inconnue : {head}")) } } }
-    part!(genio, ortho, occlusion, splint, guide, model, name);
+    // Surfaces are written as numbers: found again here.
+    crate::case::SHAPES.set(c.occlusion.shapes().into_iter().chain(c.splint.shapes()).map(|s| (s.0.uid, s.clone())).collect());
+    let out = (|| { part!(genio, ortho, occlusion, intermediate, splint, guide, model, writing, name); Ok(()) })();
+    crate::case::SHAPES.take();
+    out?;
     Ok(String::new())
 }
 

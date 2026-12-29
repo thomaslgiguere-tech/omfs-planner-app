@@ -9,7 +9,7 @@ use eframe::egui_wgpu::wgpu;
 use kernel::glam::{Affine3A, DAffine3, DQuat, Mat4, Quat, Vec2, Vec3};
 use kernel::sculpt::{Brush, Reach};
 use kernel::volume::Plane;
-use plan::case::{Id, Object};
+use plan::case::{Id, Object, Role};
 use plan::movement::{self, Preset};
 use std::time::Instant;
 
@@ -257,12 +257,12 @@ impl App {
 
     /// Every visible surface on the graphics card.
     fn load(&mut self) {
-        let need: Vec<_> = self.editor.case.objects.iter().filter(|o| o.visible).map(|o| (o.mesh.0.clone(), Some(o.zones.0.clone()).filter(|z| z.len() == o.mesh.verts.len())))
-            .chain(self.decor.meshes.iter().map(|m| (m.mesh.clone(), None))).collect();
-        for (m, zones) in need {
+        let need: Vec<_> = self.editor.case.objects.iter().filter(|o| o.visible).map(|o| (o.mesh.0.clone(), Some(o.zones.0.clone()).filter(|z| z.len() == o.mesh.verts.len()), matches!(o.role, Role::Segment | Role::Guide | Role::Splint | Role::Model | Role::Screw | Role::Part) && o.mesh.tris.len() < 2_000_000))
+            .chain(self.decor.meshes.iter().map(|m| (m.mesh.clone(), None, false))).collect();
+        for (m, zones, crisp) in need {
             let key = (m.uid, zones.as_ref().map_or(0, |z| std::sync::Arc::as_ptr(z) as usize));
             let frame = self.frame;
-            self.meshes.entry(key).or_insert_with(|| (self.gpu.upload(&m, zones.as_ref().map(|z| &z[..])), frame)).1 = frame;
+            self.meshes.entry(key).or_insert_with(|| ({ let z = zones.as_ref().map(|z| &z[..]); if crisp { self.gpu.upload_crisp(&m, z) } else { self.gpu.upload(&m, z) } }, frame)).1 = frame;
         }
     }
 
