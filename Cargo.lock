@@ -83,6 +83,7 @@ dependencies = [
  "pollster",
  "rayon",
  "services",
+ "winit",
 ]
 
 [[package]]

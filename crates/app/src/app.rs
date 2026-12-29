@@ -40,7 +40,7 @@ impl Section {
     }
 }
 
-pub enum After { Commit, Opened(PathBuf), Saved(PathBuf, u64) }
+pub enum After { Commit, Opened(PathBuf), Recovered(Option<PathBuf>), Saved(PathBuf, u64) }
 pub struct Job { pub label: String, pub progress: Arc<Progress>, rx: Receiver<Result<(Case, String), String>>, pub started: Instant, after: After }
 
 /// Files chosen in the computer's own window, and what to do with them.
@@ -60,6 +60,35 @@ impl Paint {
 }
 
 pub struct Session { pub id: Id, pub paint: Option<Paint>, pub sculpt: Sculpt, pub gpu: GpuMesh, pub undo: Vec<Vec<Before>>, pub redo: Vec<Vec<Before>>, pub epoch: u64 }
+
+/// What the brush did, ready to go into the case.
+pub struct Strokes { id: Id, paint: Option<Paint>, mesh: Option<kernel::Mesh>, mask: Vec<f32> }
+
+impl Session {
+    pub fn strokes(&self, c: &Case) -> Strokes {
+        let none = Strokes { id: self.id, paint: self.paint, mesh: None, mask: vec![] };
+        let Some(o) = c.get(self.id) else { return none };
+        let m = match self.paint { Some(p) => p.mesh(o), None => plan::parts::base(o) };
+        let mut mask = vec![0.0; m.verts.len()];
+        for (new, old) in self.sculpt.order.iter().enumerate() { mask[*old as usize] = self.sculpt.mask[new]; }
+        if self.paint.is_some() { return Strokes { mask, ..none }; }
+        let mut verts = m.verts.clone();
+        for (new, old) in self.sculpt.order.iter().enumerate() { verts[*old as usize] = self.sculpt.pos[new]; }
+        Strokes { mesh: (verts != m.verts).then(|| kernel::Mesh::new(verts, m.tris.clone())), mask, ..none }
+    }
+}
+impl Strokes {
+    pub fn apply(self, c: &mut Case) -> Result<(), String> {
+        let mask = self.mask;
+        if let Some(what) = self.paint { what.set(c, self.id, Zones(Arc::new(mask))); return Ok(()); }
+        let Some(o) = c.get_mut(self.id) else { return Ok(()) };
+        // No protection left on a guide: that was chosen, and is kept.
+        let chosen = matches!(o.role, plan::case::Role::Guide | plan::case::Role::Splint);
+        o.zones = if chosen || mask.iter().any(|m| *m > 0.0) { Zones(Arc::new(mask)) } else { Zones::default() };
+        if let Some(m) = self.mesh { plan::guide::by_hand(c, self.id); plan::parts::set_base(c, self.id, Shape::from(m))?; }
+        Ok(())
+    }
+}
 
 /// Region under the brush.
 #[derive(Clone, Copy)]
@@ -127,6 +156,7 @@ pub struct App {
     pub remote: crate::remote::Remote,
     pub dropped_test: Vec<PathBuf>,
     title: String,
+    pub recover: crate::recover::Recover,
     /// Modules put away.
     pub off: Vec<Module>,
 }
@@ -147,7 +177,7 @@ impl App {
             open: [Section::Case, Section::Objects, Section::View].into(), active: Section::Case,
             show: Show { slices: true, planes_3d: [false; 3], landmarks: false, wire: false, table: true, handles: false }, decor: Decor::default(),
             brush: None, session: None, brush_radius: 25.0, strength: Brush::ALL.map(Brush::strength), surface_reach: false, resize: None, zone: None,
-            job: None, snap: Default::default(), chosen: channel(), notes: vec![], check, engine: None, isolated: None, ui: Default::default(), waiting: files, remote: Default::default(), dropped_test: vec![], title: String::new(), off: services::system::settings().get("modules_off").list().iter().filter_map(|j| plan::json::Data::load(j).ok()).collect(),
+            job: None, snap: Default::default(), chosen: channel(), notes: vec![], check, engine: None, isolated: None, ui: Default::default(), waiting: files, remote: Default::default(), dropped_test: vec![], recover: Default::default(), title: String::new(), off: services::system::settings().get("modules_off").list().iter().filter_map(|j| plan::json::Data::load(j).ok()).collect(),
         }
     }
 
@@ -193,7 +223,7 @@ impl App {
     /// A calculation of its own, on a copy of the case, in the background.
     pub fn run(&mut self, label: &str, action: Action) { self.launch(label, action, After::Commit); }
 
-    fn launch(&mut self, label: &str, action: Action, after: After) {
+    pub fn launch(&mut self, label: &str, action: Action, after: After) {
         if self.job.is_some() { self.warn("Un calcul est en cours : attendez, ou arrêtez-le"); return; }
         self.end_sculpt();
         self.editor.release();
@@ -230,7 +260,8 @@ impl App {
                         self.say(said);
                         if first { self.settle(); }
                     }
-                    (Ok((case, said)), After::Opened(path)) => { self.ui.more.bite.springs = case.occlusion.record.is_none(); self.editor = Editor::new(case); self.path = Some(path); self.selected = None; self.session = None; self.tool = Tool::None; self.brush = None; self.say(said); self.settle(); }
+                    (Ok((case, said)), After::Opened(path)) => { self.forget_copy(); self.ui.more.bite.springs = case.occlusion.record.is_none(); self.editor = Editor::new(case); self.path = Some(path); self.selected = None; self.session = None; self.tool = Tool::None; self.brush = None; self.say(said); self.settle(); }
+                    (Ok((case, said)), After::Recovered(path)) => { self.ui.more.bite.springs = case.occlusion.record.is_none(); self.editor = Editor::new(case); self.path = path; self.editor.saved = 0; self.selected = None; self.session = None; self.tool = Tool::None; self.brush = None; self.say(said); self.settle();  self.recovered(); }
                     (Ok((_, said)), After::Saved(path, version)) => { self.path = Some(path); self.editor.saved = version; self.say(said); }
                     (Err(e), _) => self.warn(e),
                 }
@@ -285,7 +316,7 @@ impl App {
     }
 
     pub fn open_case(&mut self, path: PathBuf) {
-        if self.editor.dirty() && !self.case().objects.is_empty() { self.ui.ask_open = Some(path); return; }
+        if self.unsaved() { self.ui.ask_open = Some(path); return; }
         self.open_now(path);
     }
     pub fn open_now(&mut self, path: PathBuf) {
@@ -293,10 +324,12 @@ impl App {
         self.launch("Ouvrir", Box::new(move |c, p| { p.say("Lecture du cas"); *c = plan::file::open(&from)?; Ok("Cas ouvert".into()) }), After::Opened(path));
     }
 
-    pub fn save(&mut self, elsewhere: bool) {
-        if let Some(p) = self.path.clone().filter(|_| !elsewhere) { return self.save_to(p); }
+    pub fn save(&mut self, elsewhere: bool) { self.save_then(self.path.clone().filter(|_| !elsewhere), |_| ()); }
+    /// `then` runs once the writing has begun: never if the file window is cancelled.
+    pub fn save_then(&mut self, to: Option<PathBuf>, then: impl FnOnce(&mut App) + Send + 'static) {
+        if let Some(p) = to { self.save_to(p); return then(self); }
         let name = if self.case().name.is_empty() { "Cas".to_string() } else { self.case().name.clone() };
-        self.choose("Enregistrer le cas", services::system::Ask::Save(format!("{name}.omfs")), &[], |a, f| { let mut p = f[0].clone(); if p.extension().is_none_or(|e| e != "omfs") { p.set_extension("omfs"); } a.save_to(p); });
+        self.choose("Enregistrer le cas", services::system::Ask::Save(format!("{name}.omfs")), &[], |a, f| { let mut p = f[0].clone(); if p.extension().is_none_or(|e| e != "omfs") { p.set_extension("omfs"); } a.save_to(p); then(a); });
     }
     pub fn save_to(&mut self, path: PathBuf) {
         self.end_sculpt();
@@ -356,28 +389,9 @@ impl App {
         self.zone = None;
         let Some(s) = self.session.take() else { return };
         self.brush = None;
-        if s.undo.is_empty() { return; }
-        let Some(o) = self.case().get(s.id) else { return };
-        if let Some(what) = s.paint {
-            let mut mask = vec![0.0; what.mesh(o).verts.len()];
-            for (new, old) in s.sculpt.order.iter().enumerate() { mask[*old as usize] = s.sculpt.mask[new]; }
-            let _ = self.editor.edit(what.label(), |c| { what.set(c, s.id, Zones(Arc::new(mask))); Ok(()) });
-            return;
-        }
-        let m = plan::parts::base(o);
-        let mut verts = m.verts.clone();
-        let mut mask = vec![0.0; verts.len()];
-        for (new, old) in s.sculpt.order.iter().enumerate() { verts[*old as usize] = s.sculpt.pos[new]; mask[*old as usize] = s.sculpt.mask[new]; }
-        let same = verts == m.verts;
-        let tris = m.tris.clone();
-        let done = self.editor.edit("Sculpter", |c| {
-            let o = c.get_mut(s.id).unwrap();
-            // No protection left on a guide: that was chosen, and is kept.
-            let chosen = matches!(o.role, plan::case::Role::Guide | plan::case::Role::Splint);
-            o.zones = if chosen || mask.iter().any(|m| *m > 0.0) { Zones(Arc::new(mask)) } else { Zones::default() };
-            if !same { plan::guide::by_hand(c, s.id); plan::parts::set_base(c, s.id, Shape::from(kernel::Mesh::new(verts, tris)))?; }
-            Ok(())
-        });
+        if s.undo.is_empty() || self.case().get(s.id).is_none() { return; }
+        let strokes = s.strokes(self.case());
+        let done = self.editor.edit(s.paint.map_or("Sculpter", Paint::label), |c| strokes.apply(c));
         if let Err(e) = done { self.warn(format!("Sculpture non gardée : {e}")); }
     }
 
@@ -455,6 +469,7 @@ impl eframe::App for App {
         let mut dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().into()).collect());
         dropped.append(&mut self.dropped_test);
         if !dropped.is_empty() { self.take_files(dropped); }
+        self.before_frame_recover();
         self.sync_scan();
         self.take_snapshot();
         crate::begin::before_frame(self);
@@ -477,7 +492,7 @@ impl eframe::App for App {
         // Surfaces nobody has looked at for a while leave the graphics card.
         let f = self.frame;
         if f % 600 == 0 { self.meshes.retain(|_, m| m.1 + 600 > f); }
-        let title = format!("{}{} — OMFS Planner", self.path.as_ref().and_then(|p| p.file_stem()).map_or("Nouveau cas".into(), |s| s.to_string_lossy().into_owned()), if self.editor.dirty() { " •" } else { "" });
+        let title = format!("{}{} — OMFS Planner", self.path.as_ref().and_then(|p| p.file_stem()).map_or("Nouveau cas".into(), |s| s.to_string_lossy().into_owned()), if self.unsaved() { " •" } else { "" });
         if title != self.title { ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone())); self.title = title; }
     }
 }

@@ -80,6 +80,7 @@ pub fn all(app: &mut App, ui: &mut Panel) {
     });
     floating(app, ui.ctx());
     ask(app, ui.ctx());
+    app.recover_windows();
 }
 
 /// A folding panel. The last one used is the active one: a blue mark, and its helpers in the view.

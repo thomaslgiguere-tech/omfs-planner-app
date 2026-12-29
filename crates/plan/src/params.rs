@@ -688,3 +688,5 @@ pub const SOFT_BLEND_MM: f64 = 4.0;
 pub const SOFT_SMOOTH_STEPS: usize = 12;
 /// pre-op skin ghost: light blue, see-through
 pub const SOFT_PREOP_COLOUR: [f32; 4] = [0.55, 0.75, 1.0, 0.35];
+/// unsaved work copied aside this often, against a crash
+pub const SAFETY_COPY_EVERY_S: u64 = 120;

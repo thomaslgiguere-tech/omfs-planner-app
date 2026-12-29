@@ -4,6 +4,7 @@ mod app;
 mod begin;
 mod bite;
 mod print;
+mod recover;
 mod snapshot;
 mod splints;
 mod camera;
@@ -30,12 +31,16 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    // The Mac's ready-made menu quits at once, without asking: Cmd+Q comes to us instead (recover.rs).
+    #[cfg(target_os = "macos")]
+    { options.event_loop_builder = Some(Box::new(|b| { use winit::platform::macos::EventLoopBuilderExtMacOS; b.with_default_menu(false); })); }
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.device_descriptor = std::sync::Arc::new(|a| eframe::egui_wgpu::wgpu::DeviceDescriptor { required_features: gpu::features(a), required_limits: gpu::limits(), ..Default::default() });
     options.wgpu_options.wgpu_setup = eframe::egui_wgpu::WgpuSetup::CreateNew(setup);
     options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     eframe::run_native("omfs-planner", options, Box::new(|cc| {
         let mut a = app::App::new(cc, files);
+        a.look_for_lost_work();
         // Tests: the local server from the start, with a known key, and scripted gestures.
         if let Some(i) = args.iter().position(|a| a == "--essai") {
             a.remote.gestures = true;

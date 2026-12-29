@@ -34,7 +34,8 @@ pub fn choose(title: &str, ask: Ask, kinds: &[&str]) -> Vec<PathBuf> {
     String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.trim().is_empty()).map(|l| PathBuf::from(l.trim())).collect()
 }
 
-/// Where this computer keeps the application's own settings: never anything about a patient.
+/// Where this computer keeps the application's own settings: never anything about a patient (the copy of unsaved work
+/// is in a folder beside it, see recover.rs).
 fn settings_file() -> std::path::PathBuf {
     if let Some(p) = std::env::var_os("OMFS_REGLAGES") { return p.into(); } // tests
     let home = |v: &str| std::env::var_os(v).map(std::path::PathBuf::from).unwrap_or_default();
