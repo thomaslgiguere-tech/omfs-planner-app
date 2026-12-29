@@ -65,40 +65,37 @@ pub fn prepare(case: &Case, p: &Progress) -> Result<(), String> {
     let points: Vec<Vec3> = s.mesh.verts.iter().map(|v| s.world(*v).as_vec3()).collect();
     let members: Vec<Vec<(Id, DAffine3)>> = found.iter().map(|o| { let m = o.movement.as_ref().unwrap(); [(o.id, m.preop)].into_iter().chain(m.followers.iter().copied()).collect() }).collect();
     let moving: Vec<Id> = members.iter().flatten().map(|m| m.0).collect();
-    // (mesh, its pose, triangles that count)
-    type Surface<'a> = (&'a Mesh, DAffine3, Option<Vec<bool>>);
-    let distance = |l: &[Surface], reach: f64| -> Vec<(f32, Vec3)> {
+    let distance = |l: &[(Arc<Mesh>, DAffine3)], reach: f64| -> Vec<(f32, Vec3)> {
         for x in l { x.0.bvh(); }
         points.par_iter().map(|q| {
             let mut best = (f32::INFINITY, *q);
-            for (m, pose, keep) in l {
+            for (m, pose) in l {
                 let local = pose.inverse().transform_point3(q.as_dvec3()).as_vec3();
                 let limit = best.0.min(reach as f32);
-                let n = match keep { Some(k) => m.nearest_where(local, limit, |t| k[t as usize]), None => m.nearest_within(local, limit) };
-                if let Some(n) = n && n.distance < best.0 { best = (n.distance, pose.transform_point3(n.point.as_dvec3()).as_vec3()); }
+                if let Some(n) = m.nearest_within(local, limit) && n.distance < best.0 { best = (n.distance, pose.transform_point3(n.point.as_dvec3()).as_vec3()); }
             }
             best
         }).collect()
     };
     p.say("Os qui ne bouge pas");
     // Of the bone a segment was cut from, only what is left.
-    let fixed: Vec<Surface> = case.objects.iter().filter(|o| matches!(o.role, Role::Bone | Role::Teeth | Role::Segment) && !moving.contains(&o.id)).filter_map(|o| {
+    let fixed: Vec<(Arc<Mesh>, DAffine3)> = case.objects.iter().filter(|o| matches!(o.role, Role::Bone | Role::Teeth | Role::Segment) && !moving.contains(&o.id)).filter_map(|o| {
         let cut: Vec<&Object> = case.objects.iter().filter(|x| x.of == Some(o.id) && x.role == Role::Segment).collect();
-        if cut.is_empty() { return Some((&*o.mesh.0, o.pose, None)); }
+        if cut.is_empty() { return Some((o.mesh.0.clone(), o.pose)); }
         // Separated for good: its pieces speak for themselves.
-        if cut.len() > 1 && !o.visible { return None; }
+        if !o.visible && case.objects.iter().filter(|x| x.of == Some(o.id) && matches!(x.role, Role::Segment | Role::Bone)).count() > 1 { return None; }
         for x in &cut { x.mesh.bvh(); }
-        let keep = (0..o.mesh.tris.len() as u32).into_par_iter().map(|t| {
-            let c = o.pose.transform_point3((o.mesh.corners(t).iter().sum::<Vec3>() / 3.0).as_dvec3());
+        let left = (0..o.mesh.tris.len() as u32).into_par_iter().filter(|t| {
+            let c = o.pose.transform_point3((o.mesh.corners(*t).iter().sum::<Vec3>() / 3.0).as_dvec3());
             !cut.iter().any(|x| x.mesh.nearest_within(movement::preop(case, x).inverse().transform_point3(c).as_vec3(), 0.2).is_some())
-        }).collect();
-        Some((&*o.mesh.0, o.pose, Some(keep)))
+        }).map(|t| o.mesh.tris[t as usize]).collect();
+        Some((Arc::new(Mesh::new(o.mesh.verts.clone(), left)), o.pose))
     }).collect();
     let still = distance(&fixed, SOFT_ZERO_MM + SOFT_BLEND_MM);
     p.set(0.4);
     p.check()?;
     p.say("Os qui bouge");
-    let near: Vec<Vec<(f32, Vec3)>> = members.iter().map(|l| distance(&l.iter().filter_map(|(id, pose)| Some((&*case.get(*id)?.mesh.0, *pose, None))).collect::<Vec<_>>(), SOFT_ZERO_MM)).collect();
+    let near: Vec<Vec<(f32, Vec3)>> = members.iter().map(|l| distance(&l.iter().filter_map(|(id, pose)| Some((case.get(*id)?.mesh.0.clone(), *pose))).collect::<Vec<_>>(), SOFT_ZERO_MM)).collect();
     p.set(0.8);
     p.check()?;
     p.say("Lien avec la peau");
