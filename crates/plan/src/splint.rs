@@ -322,7 +322,7 @@ pub fn key(case: &Case) -> String {
     let round = |p: DVec3| (p * 1e4).round().to_array();
     let mut k = if s.kind == Kind::Cap { format!("C{:?}{:.3}{:.3}", s.curve.iter().map(|p| round(*p)).collect::<Vec<_>>(), s.depth, s.cap_depth) }
         else { format!("S{:?}{:?}", covers(case, true).into_iter().map(round).collect::<Vec<_>>(), covers(case, false).into_iter().map(round).collect::<Vec<_>>()) };
-    for o in arches(case) { k += &format!("|{}{:?}", o.mesh.0.uid, o.pose.to_cols_array().map(|x| (x * 1e6).round())); }
+    for o in arches(case) { k += &format!("|{}{:?}", o.mesh.0.print(), o.pose.to_cols_array().map(|x| (x * 1e6).round())); }
     k += &format!("|{:?}", (up(case) * 1e6).round());
     k
 }
@@ -386,6 +386,29 @@ fn dilate(h: &[f64], w: usize, gap: f64, radius: f64, row: f64, col: &[f64]) -> 
 }
 
 /// The slab: its top points then its bottom points, row by row along the arch; closed.
+/// Rows of the block that would cross where the arch turns sharply are fanned out, just enough. Untouched otherwise.
+fn unfold(c: &[DVec3], out: Vec<DVec3>, lin: &mut [f64], buc: &mut [f64]) -> Vec<DVec3> {
+    let row = c.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() / (c.len() - 1) as f64;
+    let crossing = |n: &[DVec3], lin: &[f64], buc: &[f64]| (1..c.len()).any(|i| {
+        let along = c[i] - c[i - 1];
+        let go = |a: DVec3, b: DVec3| (b - a).dot(along) < 0.1 * along.length_squared();
+        go(c[i - 1] - n[i - 1] * lin[i - 1], c[i] - n[i] * lin[i]) || go(c[i - 1] + n[i - 1] * buc[i - 1], c[i] + n[i] * buc[i])
+    });
+    let mut sigma = 1.0;
+    while sigma < 30.0 {
+        let n = if sigma == 1.0 { out.clone() } else {
+            let v: Vec<Vec<f64>> = (0..3).map(|k| bell(&out.iter().map(|x| x[k]).collect::<Vec<_>>(), sigma / row)).collect();
+            (0..c.len()).map(|i| DVec3::new(v[0][i], v[1][i], v[2][i]).normalize()).collect()
+        };
+        // A slanted row reaches as far from the middle line as the straight one did.
+        let wide = |w: &[f64]| -> Vec<f64> { w.iter().enumerate().map(|(i, w)| w / n[i].dot(out[i]).max(0.7)).collect() };
+        let (a, b) = (wide(lin), wide(buc));
+        if !crossing(&n, &a, &b) { if sigma > 1.0 { lin.copy_from_slice(&a); buc.copy_from_slice(&b); } return n; }
+        sigma *= 1.25;
+    }
+    out
+}
+
 pub fn slab(case: &Case, p: &Progress) -> Result<(Mesh, Info), String> {
     let s = &case.splint;
     p.say("Ligne d'arcade");
@@ -405,8 +428,9 @@ pub fn slab(case: &Case, p: &Progress) -> Result<(Mesh, Info), String> {
     let rs = even(0.0, l.length, rows);
     let on = |v: &[f64]| -> Vec<f64> { rs.iter().map(|x| read(*x, &from, v)).collect() };
     let axis = |v: &[DVec3]| -> Vec<DVec3> { let c: Vec<Vec<f64>> = (0..3).map(|k| on(&v.iter().map(|p| p[k]).collect::<Vec<_>>())).collect(); (0..rows).map(|i| DVec3::new(c[0][i], c[1][i], c[2][i])).collect() };
-    let (c, n) = (axis(&l.at), axis(&l.out));
-    let (lin, buc, above, below) = (on(&tongue), on(&cheek), on(&l.above), on(&l.below));
+    let c = axis(&l.at);
+    let (mut lin, mut buc, above, below) = (on(&tongue), on(&cheek), on(&l.above), on(&l.below));
+    let n = unfold(&c, axis(&l.out).iter().map(|v| v.normalize()).collect(), &mut lin, &mut buc);
     let width: Vec<f64> = lin.iter().zip(&buc).map(|(a, b)| a + b).collect();
     if width.iter().any(|w| *w <= 0.0) { return Err("Le débord est négatif au point de faire disparaître la gouttière".into()); }
     let w = (width.iter().copied().fold(0.0, f64::max) / res).ceil() as usize + 1;
@@ -825,6 +849,28 @@ pub mod tests {
         c
     }
 
+    /// A tight turn: the rows of the block do not cross, and a gentle arch is left as it is.
+    #[test]
+    fn rows_do_not_cross_in_a_tight_turn() {
+        for (radius, tight) in [(25.0, false), (6.0, true)] {
+            // Straight, a quarter turn, straight.
+            let q = radius * std::f64::consts::FRAC_PI_2;
+            let (mut c, mut out) = (vec![], vec![]);
+            for k in 0..=400 {
+                let s = (40.0 + q) * k as f64 / 400.0;
+                let a = ((s - 20.0) / radius).clamp(0.0, std::f64::consts::FRAC_PI_2);
+                let turn = DVec3::new(a.sin(), 1.0 - a.cos(), 0.0) * radius;
+                c.push(DVec3::X * s.min(20.0) + turn + DVec3::Y * (s - 20.0 - q).max(0.0));
+                out.push(DVec3::new(a.sin(), -a.cos(), 0.0));
+            }
+            let (mut lin, mut buc) = (vec![12.0; c.len()], vec![5.0; c.len()]);
+            let n = unfold(&c, out.clone(), &mut lin, &mut buc);
+            assert_eq!(n == out, !tight);
+            for i in 1..c.len() { assert!(((c[i] - n[i] * lin[i]) - (c[i - 1] - n[i - 1] * lin[i - 1])).dot(c[i] - c[i - 1]) > 0.0, "{radius} {i}"); }
+            assert!(!tight || lin.iter().zip(&n).zip(&out).all(|((l, n), o)| l * n.dot(*o) > 11.9 || n.dot(*o) < 0.7));
+        }
+    }
+
     #[test]
     fn slab_imprint_holes_and_wire() {
         let mut c = splint_case();
@@ -841,6 +887,8 @@ pub mod tests {
         let i = made(&c, b.id).unwrap().info.clone();
         assert!(open_edges(&b.mesh.tris).is_empty() && b.mesh.volume() < flat * 0.6 && b.mesh.volume() > 0.0, "{} {flat}", b.mesh.volume());
         assert!(i.contact > 0.5 && !stale(&c), "{i:?}");
+        let p = Progress::default();
+        assert!(!stale(&crate::file::from_bytes(&crate::file::to_bytes(&c, &p).unwrap()).unwrap()), "opened again");
         // The clearance is respected on both sides, everywhere outside the contacts.
         let (u, d) = (c.at(c.occlusion.upper).unwrap(), c.at(c.occlusion.lower).unwrap());
         let n = b.mesh.verts.len() / 2;

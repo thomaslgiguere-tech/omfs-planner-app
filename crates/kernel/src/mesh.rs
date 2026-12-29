@@ -16,6 +16,7 @@ pub struct Mesh {
     pub max: Vec3,
     /// Different for every mesh built: the key of what is kept for it elsewhere (graphics card, caches).
     pub uid: u64,
+    print: OnceLock<u64>,
     // Filled at first use, without any parallel loop inside: a waiting thread could otherwise wait for itself.
     normals: OnceLock<Vec<Vec3>>,
     bvh: OnceLock<Bvh>,
@@ -26,11 +27,19 @@ pub struct Mesh {
 pub struct Near { pub point: Vec3, pub tri: u32, pub distance: f32 }
 
 impl Mesh {
+    /// The same for the same surface, also after the case is saved and opened again (`uid` is not).
+    pub fn print(&self) -> u64 {
+        *self.print.get_or_init(|| {
+            let mix = |h: u64, x: u32| (h ^ x as u64).wrapping_mul(0x100_0000_01b3);
+            let h = self.verts.iter().flat_map(|v| v.to_array()).fold(0xcbf2_9ce4_8422_2325, |h, x| mix(h, x.to_bits()));
+            self.tris.iter().flatten().fold(h, |h, i| mix(h, *i))
+        })
+    }
     pub fn new(verts: Vec<Vec3>, tris: Vec<Tri>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let (min, max) = verts.par_iter().with_min_len(65536).fold(|| (Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)))
             .reduce(|| (Vec3::MAX, Vec3::MIN), |x, y| (x.0.min(y.0), x.1.max(y.1)));
-        Self { verts, tris, min, max, uid: NEXT.fetch_add(1, Ordering::Relaxed), normals: OnceLock::new(), bvh: OnceLock::new() }
+        Self { verts, tris, min, max, uid: NEXT.fetch_add(1, Ordering::Relaxed), print: OnceLock::new(), normals: OnceLock::new(), bvh: OnceLock::new() }
     }
 
     /// `corners`: three positions per triangle. Identical positions become one vertex, nothing moves.

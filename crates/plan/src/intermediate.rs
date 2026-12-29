@@ -173,7 +173,7 @@ pub fn close(case: &mut Case) -> Result<String, String> {
     Ok(format!("Premier contact à {}°", fr(free, 1)))
 }
 
-fn place(case: &Case) -> String { arches(case).map_or(String::new(), |(u, l)| format!("{}{}{:?}", u.mesh.0.uid, l.mesh.0.uid, [u.pose, l.pose].map(|p| p.to_cols_array().map(|x| (x * 1e4).round())))) }
+fn place(case: &Case) -> String { arches(case).map_or(String::new(), |(u, l)| format!("{}{}{:?}", u.mesh.0.print(), l.mesh.0.print(), [u.pose, l.pose].map(|p| p.to_cols_array().map(|x| (x * 1e4).round())))) }
 pub fn measure(case: &mut Case) -> String {
     let Some((u, l)) = arches(case) else { return String::new() };
     let (over, gap) = contact(&Arch::new(&u.mesh), &u.pose, l, &occlusion::areas(&l.mesh), l.pose);
