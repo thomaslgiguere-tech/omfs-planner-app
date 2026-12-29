@@ -1,0 +1,18 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "omfs-planner"
+path = "src/main.rs"
+
+[dependencies]
+kernel = { path = "../kernel" }
+plan = { path = "../plan" }
+services = { path = "../services" }
+bytemuck = { workspace = true, features = ["derive"] }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu"] }
+png = "0.18.1"
+pollster = "1.0.3"

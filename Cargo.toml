@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["essais"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+bytemuck = "1.25.2"
+flate2 = "1.2.0"
+glam = { version = "0.33.12", features = ["bytemuck"] }
+manifold3d = "0.5.1"
+parry3d = "0.31.1"
+rayon = "1.12.0"
+
+[profile.release]
+debug = 1
+
+[profile.dev]
+opt-level = 2

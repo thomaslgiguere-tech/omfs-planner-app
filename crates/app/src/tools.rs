@@ -1,0 +1,138 @@
+//! What a click on a surface does, tool by tool, and the placed points that slide under the mouse.
+use crate::app::App;
+use kernel::glam::{DVec3, Vec2};
+use plan::case::{Case, Id, Measure, Role};
+use plan::ortho::Kind;
+use plan::{landmarks, ortho};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Hit { pub object: Id, pub at: DVec3, pub normal: DVec3, pub view: DVec3, pub tri: u32 }
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Tool {
+    None,
+    Landmark(&'static str),
+    Measure(Option<DVec3>),
+    Cut(Kind),
+    Stop(usize),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Spot { Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool) }
+
+impl Tool {
+    pub fn takes_slices(&self) -> bool { matches!(self, Tool::Landmark(_)) }
+    pub fn needs_surface(&self) -> bool { true }
+}
+
+/// The surface a click means for the tool in hand.
+pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
+    let ray = app.cam.ray(p, app.view_size());
+    match &app.tool {
+        // Root apices are inside the bone: the click goes through it.
+        Tool::Landmark(id) if landmarks::under_mandible(id) => app.pick_where(ray, |o| o.role == Role::Teeth).or_else(|| app.pick(p)),
+        Tool::Cut(k) => { let id = ortho::bone_for(app.case(), *k)?.id; app.pick_where(ray, |o| o.id == id) }
+        Tool::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
+        _ => app.pick(p),
+    }
+}
+
+pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
+    let ray = app.cam.ray(p, app.view_size());
+    match s {
+        Spot::Landmark(id) if landmarks::under_mandible(id) => app.pick_where(ray, |o| o.role == Role::Teeth).or_else(|| app.pick(p)),
+        Spot::Vertical(k, _) | Spot::Point(k, _) => { let id = ortho::bone_for(app.case(), *k)?.id; app.pick_where(ray, |o| o.id == id) }
+        Spot::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
+        _ => app.pick(p),
+    }
+}
+
+pub fn click(app: &mut App, h: Hit) {
+    match app.tool.clone() {
+        Tool::None => {}
+        Tool::Landmark(id) => place(app, id, h.at, Some(h.object)),
+        Tool::Measure(None) => app.tool = Tool::Measure(Some(h.at)),
+        Tool::Measure(Some(a)) => { app.now("Mesurer", |c| { c.measures.push(Measure { a, b: h.at }); Ok(()) }); app.tool = Tool::Measure(None); }
+        Tool::Cut(k) => { app.now("Point de coupe", |c| ortho::click(c, k, h.at, h.view)); }
+        Tool::Stop(side) => {
+            app.now("Stop postérieur", |c| { let l = c.ortho.cuts.iter_mut().find(|c| c.kind == Kind::Lefort).ok_or("Tracez d'abord le Le Fort")?; l.stops[side] = Some(h.at); Ok(()) });
+            app.tool = if side == 0 && ortho::cut(app.case(), Kind::Lefort).is_some_and(|c| c.stops[1].is_none()) { Tool::Stop(1) } else { Tool::None };
+        }
+    }
+    app.redraw();
+}
+
+fn place(app: &mut App, id: &'static str, at: DVec3, on: Option<Id>) {
+    let next = landmarks::next_missing(app.case(), id);
+    if app.now(&format!("Repère : {}", landmarks::name(id)), |c| landmarks::place(c, id, at, on)).is_some() { app.tool = next.map_or(Tool::None, Tool::Landmark); }
+}
+
+pub fn click_slice(app: &mut App, _plane: usize, at: kernel::glam::Vec3) {
+    app.set_cursor(at);
+    if let Tool::Landmark(id) = app.tool.clone() { place(app, id, at.as_dvec3(), None); }
+}
+
+pub fn stop(app: &mut App) {
+    app.tool = match app.tool { Tool::Measure(Some(_)) => Tool::Measure(None), _ => Tool::None };
+    app.redraw();
+}
+pub fn finish(app: &mut App) {
+    // The Le Fort's line drawn: its stops come next.
+    let stops = app.tool == Tool::Cut(Kind::Lefort) && ortho::cut(app.case(), Kind::Lefort).is_some_and(|c| c.points.len() >= 2 && c.stops[0].is_none());
+    app.tool = if stops { Tool::Stop(0) } else { Tool::None };
+    app.redraw();
+}
+pub fn back(app: &mut App) {
+    match app.tool.clone() {
+        Tool::Cut(k) => { app.now("Retirer un point", |c| { ortho::unclick(c, k); Ok(()) }); }
+        Tool::Measure(Some(_)) => app.tool = Tool::Measure(None),
+        _ => app.undo(false),
+    }
+    app.redraw();
+}
+
+pub fn prompt(app: &App) -> Option<String> {
+    let c = app.case();
+    Some(match &app.tool {
+        Tool::None => return None,
+        Tool::Landmark(id) => format!("{} — {}\nCliquez sur la surface, ou sur une coupe   ·   Échap : terminer", landmarks::name(id), landmarks::kind(id)?.help),
+        Tool::Measure(None) => "Mesurer : cliquez le premier point   ·   Échap : terminer".into(),
+        Tool::Measure(Some(_)) => "Mesurer : cliquez le deuxième point   ·   Échap : reprendre".into(),
+        Tool::Cut(k) if k.split() && ortho::cut(c, *k).is_some_and(|c| c.vertical.len() < 2) => format!("{} : cliquez {} sur la corticale vestibulaire   ·   Échap : arrêter", k.label(), if ortho::cut(c, *k).unwrap().vertical.is_empty() { "le haut du trait vertical" } else { "le bas du trait vertical" }),
+        Tool::Cut(k) if k.split() => format!("{} : points orange vers l'arrière, jusqu'au cortex lingual   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
+        Tool::Cut(k) => format!("{} : cliquez les points de la coupe, de face   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
+        Tool::Stop(s) => format!("Stop postérieur {} : cliquez la jonction ptérygo-maxillaire   ·   Échap : plus tard", ["droit", "gauche"][*s]),
+    })
+}
+
+pub fn spot_name(c: &Case, s: &Spot) -> Option<String> {
+    Some(match s {
+        Spot::Landmark(id) => format!("{}{}", landmarks::name(id), if c.landmarks.get(id)?.ai { " (IA, à vérifier)" } else { "" }),
+        Spot::Vertical(_, i) => ["Haut du trait vertical", "Bas du trait vertical"].get(*i)?.to_string(),
+        Spot::Point(..) => "Point de la coupe".into(),
+        Spot::Stop(i) => ["Stop postérieur droit", "Stop postérieur gauche"][*i].into(),
+        Spot::Measure(..) => "Bout de la mesure".into(),
+    })
+}
+
+pub fn move_spot(app: &mut App, s: &Spot, h: Hit) {
+    let s = s.clone();
+    app.slide("Déplacer un point", move |c| {
+        let cut = |c: &mut Case, k: Kind| c.ortho.cuts.iter().position(|x| x.kind == k);
+        match s {
+            Spot::Landmark(id) => { let _ = landmarks::place(c, &id, h.at, Some(h.object)); }
+            Spot::Vertical(k, i) => if let Some(n) = cut(c, k) { if let Some(p) = c.ortho.cuts[n].vertical.get_mut(i) { *p = h.at; } },
+            Spot::Point(k, i) => if let Some(n) = cut(c, k) { if let Some(p) = c.ortho.cuts[n].points.get_mut(i) { *p = h.at; } },
+            Spot::Stop(i) => if let Some(n) = cut(c, Kind::Lefort) { c.ortho.cuts[n].stops[i] = Some(h.at); },
+            Spot::Measure(i, end) => if let Some(m) = c.measures.get_mut(i) { if end { m.b = h.at } else { m.a = h.at } },
+        }
+    });
+}
+
+/// The segment that carries this object, if any: it is moved through it.
+pub fn carried_by(c: &Case, id: Id) -> Option<(Id, String)> {
+    c.objects.iter().find(|o| o.movement.as_ref().is_some_and(|m| m.followers.iter().any(|f| f.0 == id))).map(|o| (o.id, o.name.clone()))
+}
+
+/// What must follow an ordinary object moved by hand.
+pub fn moved_by_hand(_c: &mut Case, _id: Id) {}

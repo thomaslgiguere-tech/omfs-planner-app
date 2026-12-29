@@ -1,0 +1,835 @@
+//! The 3D view and the three slices: every mouse and keyboard gesture (Blender's), and the drawing.
+use crate::app::{App, Section, Zone};
+use crate::camera::{Axis, Camera};
+use crate::gpu::{Draw, FEATURES, Frame, Line, Look, NO_CLIP, Target};
+use crate::grab::{Grab, Grabbed, Kind, words};
+use crate::tools::{self, Hit, Spot, Tool};
+use eframe::egui::{self, Align2, Color32, Event, FontId, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton as B, Pos2, Rect, Sense, Stroke, TouchPhase, pos2, vec2};
+use eframe::egui_wgpu::wgpu;
+use kernel::glam::{Affine3A, DAffine3, DQuat, Mat4, Quat, Vec2, Vec3};
+use kernel::sculpt::{Brush, Reach};
+use kernel::volume::Plane;
+use plan::case::{Id, Object};
+use plan::movement::{self, Preset};
+use std::time::Instant;
+
+const CLICK_MOVE: f32 = 4.0; // points: farther, a click is a drag
+const HANDLE: f32 = 90.0; // points: length of the arrows
+const TRACKPAD_PER_SLICE: f32 = 6.0;
+const COLORS: [Color32; 3] = [Color32::from_rgb(235, 80, 80), Color32::from_rgb(110, 200, 80), Color32::from_rgb(85, 140, 250)];
+/// Handle axes of an ordinary object: patient's left, anterior, superior.
+const AXES: [Vec3; 3] = [Vec3::X, Vec3::NEG_Y, Vec3::Z];
+
+/// Blender's radial control for a strength, in points: outer circle = 0, inner = 1.
+const DIAL: (f32, f32) = (35.0, 200.0);
+
+/// F or Shift + F: the mouse sets the size or the strength around a fixed centre.
+pub struct Dial { centre: Vec2, before: f32, strength: bool }
+
+#[derive(Clone)]
+pub enum Drag {
+    Press { from: Vec2, shift: bool },
+    Orbit { from: Vec2, start: Camera },
+    Pan,
+    Dolly,
+    Handle,
+    /// A placed point sliding on the surfaces.
+    Spot(Spot),
+    Cross(usize),
+    Window,
+    Scroll(usize, f32),
+    SlicePan(usize),
+    /// `left`: distance still to travel before the next dab, in points.
+    Stroke { brush: Brush, invert: bool, radius: f32, last: Vec2, left: f32 },
+}
+
+/// What can be moved by hand now: whom, pivot, axes, and whether it may slide.
+struct Movable { id: Id, pivot: Vec3, axes: [Vec3; 3], slides: bool }
+
+fn v(p: Pos2) -> Vec2 { Vec2::new(p.x, p.y) }
+fn size_of(r: Rect) -> Vec2 { Vec2::new(r.width(), r.height()) }
+fn pose(o: &Object) -> Affine3A { Affine3A::from_mat4(o.pose.as_affine3().into()) }
+
+impl App {
+    pub fn view_size(&self) -> Vec2 { self.panes[3].rect.map_or(Vec2::splat(500.0), size_of) }
+
+    /// Centre and radius of everything drawn.
+    pub fn bounds(&self) -> (Vec3, f32) {
+        let mut b = (Vec3::MAX, Vec3::MIN);
+        for o in self.case().objects.iter().filter(|o| o.visible && !o.mesh.is_empty()) {
+            for k in 0..8 {
+                let p = o.world(Vec3::new([o.mesh.min.x, o.mesh.max.x][k & 1], [o.mesh.min.y, o.mesh.max.y][k >> 1 & 1], [o.mesh.min.z, o.mesh.max.z][k >> 2])).as_vec3();
+                b = (b.0.min(p), b.1.max(p));
+            }
+        }
+        if b.0.x > b.1.x { match &self.case().scan { Some(v) => for p in v.corners() { b = (b.0.min(p), b.1.max(p)); }, None => return (Vec3::ZERO, 100.0) } }
+        ((b.0 + b.1) / 2.0, ((b.1 - b.0).length() / 2.0).max(1.0))
+    }
+
+    /// First visible surface along a ray, among the objects kept.
+    pub fn pick_where(&self, (o, d): (Vec3, Vec3), keep: impl Fn(&Object) -> bool) -> Option<Hit> {
+        let clip = self.decor.clip;
+        self.case().objects.iter().filter(|x| x.visible && !x.mesh.is_empty() && keep(x)).filter_map(|x| {
+            let inv = x.pose.inverse();
+            let (lo, ld) = (inv.transform_point3(o.as_dvec3()).as_vec3(), inv.transform_vector3(d.as_dvec3()).as_vec3());
+            // What the section hides cannot be clicked.
+            let (t, tri) = if clip == NO_CLIP { x.mesh.hit(lo, ld)? } else {
+                x.mesh.crossings(lo, ld).into_iter().filter(|(t, _)| { let p = o + d * *t; clip.iter().all(|c| p.dot(c.truncate()) <= c.w) }).min_by(|a, b| a.0.total_cmp(&b.0))?
+            };
+            let at = (o + d * t).as_dvec3();
+            let normal = x.pose.transform_vector3(x.mesh.face_normal(tri).as_dvec3()).normalize_or_zero();
+            Some((t, Hit { object: x.id, at, normal: if normal.dot(d.as_dvec3()) > 0.0 { -normal } else { normal }, view: d.as_dvec3(), tri }))
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+    }
+    pub fn pick(&self, p: Vec2) -> Option<Hit> { self.pick_where(self.cam.ray(p, self.view_size()), |_| true) }
+
+    // --- Sculpting
+
+    /// The brush can start here: the sculpted object is the first surface under the mouse.
+    fn stroke_at(&mut self, p: Vec2, m: Modifiers) -> Option<Drag> {
+        let brush = self.brush?;
+        let id = self.session.as_ref()?.id;
+        let ray = self.cam.ray(p, self.view_size());
+        let (t, _) = self.sculpt_hit(ray, false)?;
+        if let Some(h) = self.pick_where(ray, |o| o.id != id && o.color[3] > 0.99) && ((h.at.as_vec3() - ray.0).dot(ray.1)) < t { return None; }
+        let brush = if m.shift { Brush::Smooth } else { brush };
+        let mut s = Drag::Stroke { brush, invert: m.ctrl && brush != Brush::Smooth, radius: self.brush_mm(ray.0 + ray.1 * t), last: p, left: 0.0 };
+        self.stroke_to(&mut s, p);
+        Some(s)
+    }
+
+    fn sculpt_hit(&self, (o, d): (Vec3, Vec3), at_start: bool) -> Option<(f32, u32)> {
+        let s = self.session.as_ref()?;
+        let inv = pose(self.case().get(s.id)?).inverse();
+        s.sculpt.hit(inv.transform_point3(o), inv.transform_vector3(d), at_start)
+    }
+
+    fn brush_mm(&self, at: Vec3) -> f32 {
+        let depth = if self.cam.ortho { 1.0 } else { (self.cam.eye() - at).dot(self.cam.back()) / self.cam.dist };
+        self.brush_radius * self.cam.mm_per_pixel(self.view_size()) * depth
+    }
+
+    /// The brush a click would use now.
+    pub fn active_brush(&self) -> Option<Brush> {
+        if let Some(Drag::Stroke { brush, .. }) = self.drag { return Some(brush); }
+        self.brush.map(|b| if self.mods.shift && self.resize.is_none() { Brush::Smooth } else { b })
+    }
+
+    /// Find the region the brush would touch, exactly as a dab does, and show it on the surface.
+    fn aim(&mut self) {
+        let before = self.zone.take();
+        if let (Some(brush), Some(r)) = (self.active_brush(), self.panes[3].rect) {
+            let p = self.resize.as_ref().map_or(self.pointer - v(r.min), |d| d.centre);
+            let size = size_of(r);
+            let ray = self.cam.ray(p, size);
+            let stroke = if let Some(Drag::Stroke { radius, .. }) = self.drag { Some(radius) } else { None };
+            let free = stroke.is_some() || (self.drag.is_none() && p.cmpge(Vec2::ZERO).all() && p.cmplt(size).all());
+            let at_start = stroke.is_some() && brush != Brush::Smooth;
+            if free && let Some((t, tri)) = self.sculpt_hit(ray, at_start) {
+                let radius = stroke.unwrap_or_else(|| self.brush_mm(ray.0 + ray.1 * t));
+                let inv = pose(self.case().get(self.session.as_ref().unwrap().id).unwrap()).inverse();
+                let centre = inv.transform_point3(ray.0 + ray.1 * t);
+                self.zone = Some(Zone { centre, radius });
+                if self.surface_reach {
+                    let s = self.session.as_mut().unwrap();
+                    let runs = s.sculpt.show(Some((centre, tri, radius)), at_start);
+                    self.gpu.update_zone(&s.gpu, &s.sculpt, &runs);
+                }
+            }
+        }
+        if before.is_some() && self.zone.is_none() && let Some(s) = &mut self.session {
+            let runs = s.sculpt.show(None, false);
+            self.gpu.update_zone(&s.gpu, &s.sculpt, &runs);
+        }
+    }
+
+    fn look(&self, id: Id) -> Look {
+        let mut l = Look { mode: [0.0, 0.0, self.show.wire as u8 as f32, 0.0], ..Default::default() };
+        if let (Some(z), Some(b)) = (self.zone.filter(|_| self.session.as_ref().is_some_and(|s| s.id == id)), self.active_brush()) {
+            let [r, g, bl] = match b { Brush::Smooth => [0.25, 0.60, 1.0], Brush::Inflate => [1.0, 0.42, 0.20], Brush::Mask => [0.15, 0.15, 0.20] };
+            l.ball = z.centre.extend(z.radius).into();
+            l.tint = [r, g, bl, self.strength[b as usize]];
+            (l.mode[0], l.mode[1]) = (if self.surface_reach { 2.0 } else { 1.0 }, b.hardness());
+        }
+        l
+    }
+
+    /// Dabs at regular steps along the mouse path, each one on the surface.
+    fn stroke_to(&mut self, s: &mut Drag, p: Vec2) {
+        let Drag::Stroke { brush, invert, radius, last, left } = s else { return };
+        let size = self.view_size();
+        let step = (2.0 * self.brush_radius * brush.spacing()).max(0.5);
+        let strength = self.strength[*brush as usize];
+        let (way, length) = (p - *last, (p - *last).length());
+        let mut at = *left;
+        while at <= length {
+            let q = if length > 0.0 { *last + way * (at / length) } else { p };
+            let (o, d) = self.cam.ray(q, size);
+            let Some(id) = self.session.as_ref().map(|s| s.id) else { return };
+            let Some(inv) = self.case().get(id).map(|o| pose(o).inverse()) else { return };
+            let (o, d) = (inv.transform_point3(o), inv.transform_vector3(d));
+            let sculpt = &mut self.session.as_mut().unwrap().sculpt;
+            // Blender aims Inflate and Mask at the surface as it was when the stroke began, Smooth at the present one.
+            if let Some((t, tri)) = sculpt.hit(o, d, *brush != Brush::Smooth) { sculpt.dab(*brush, if self.surface_reach { Reach::Surface(o + d * t, tri) } else { Reach::Ball(o + d * t) }, *radius, strength, brush.overlap(), *invert); }
+            at += step;
+        }
+        *left = at - length;
+        *last = p;
+        if let Some(s) = &mut self.session { s.epoch += 1; }
+        self.redraw();
+    }
+
+    // --- Slices
+
+    fn slice_scale(&self, k: usize) -> f32 {
+        if self.zoom[k] > 0.0 { return self.zoom[k]; }
+        let (Some(vol), Some(r)) = (&self.case().scan, self.panes[k].rect) else { return 0.3 };
+        let (right, up) = Plane::ALL[k].axes();
+        let extent = |d| { let (a, b) = vol.range(d); b - a };
+        (extent(right) / r.width()).max(extent(up) / r.height())
+    }
+
+    /// World point at the centre of a slice view, at the slice's depth.
+    fn slice_center(&self, k: usize) -> Vec3 {
+        let c = self.case().scan.as_ref().map_or(self.cursor, |v| v.corners().iter().sum::<Vec3>() / 8.0);
+        let (right, up) = Plane::ALL[k].axes();
+        let n = right.cross(up);
+        c + n * (self.cursor - c).dot(n) + right * self.pan[k].x + up * self.pan[k].y
+    }
+
+    pub fn slice_point(&self, k: usize, p: Vec2) -> Vec3 {
+        let (right, up) = Plane::ALL[k].axes();
+        let d = (p - size_of(self.panes[k].rect.unwrap()) / 2.0) * self.slice_scale(k);
+        let p = self.slice_center(k) + right * d.x - up * d.y;
+        let n = right.cross(up);
+        p - n * p.dot(n) + n * self.cursor.dot(n) // stay exactly on the slice
+    }
+
+    pub fn slice_pixel(&self, k: usize, w: Vec3) -> Vec2 {
+        let (right, up) = Plane::ALL[k].axes();
+        let d = w - self.slice_center(k);
+        size_of(self.panes[k].rect.unwrap()) / 2.0 + Vec2::new(d.dot(right), -d.dot(up)) / self.slice_scale(k)
+    }
+
+    pub fn step_slice(&mut self, k: usize, n: i32) {
+        let to = self.case().scan.as_ref().map(|vol| vol.stepped(Plane::ALL[k], self.cursor, n));
+        if let Some(p) = to { self.cursor = p; self.redraw(); }
+    }
+
+    pub fn set_cursor(&mut self, p: Vec3) {
+        self.cursor = self.case().scan.as_ref().map_or(p, |v| v.clamped(p));
+        self.redraw();
+    }
+
+    // --- Drawing
+
+    fn draw(&mut self, k: usize, points_to_pixels: f32) {
+        let Some(r) = self.panes[k].rect else { return };
+        let size = [(r.width() * points_to_pixels).round() as u32, (r.height() * points_to_pixels).round() as u32].map(|s| s.clamp(16, 8192));
+        if self.panes[k].target.as_ref().is_none_or(|t| t.size != size) {
+            let t = self.gpu.target(size);
+            let mut renderer = self.state.renderer.write();
+            match self.panes[k].id {
+                Some(id) => renderer.update_egui_texture_from_wgpu_texture(&self.state.device, &t.view, wgpu::FilterMode::Nearest, id),
+                None => self.panes[k].id = Some(renderer.register_native_texture(&self.state.device, &t.view, wgpu::FilterMode::Nearest)),
+            }
+            self.panes[k].target = Some(t);
+            self.panes[k].dirty = true;
+        }
+        if !std::mem::take(&mut self.panes[k].dirty) { return; }
+        if let Some(s) = &mut self.session { let runs = s.sculpt.flush(); self.gpu.update(&s.gpu, &s.sculpt, &runs); }
+        if k == 3 { self.aim(); self.refresh_decor(); self.load(); }
+        let mut target = self.panes[k].target.take().unwrap();
+        if k == 3 { self.draw_3d(&mut target); } else { self.draw_slice(k, &mut target); }
+        self.panes[k].target = Some(target);
+    }
+
+    pub fn slice_quad(&self, k: usize) -> Option<[Vec3; 4]> {
+        let vol = self.case().scan.as_ref()?;
+        let (right, up) = Plane::ALL[k].axes();
+        let n = right.cross(up);
+        let ((a, b), (c, d)) = (vol.range(right), vol.range(up));
+        let at = |x: f32, y: f32| right * x + up * y + n * self.cursor.dot(n);
+        Some([at(a, c), at(b, c), at(b, d), at(a, d)])
+    }
+
+    /// Every visible surface on the graphics card.
+    fn load(&mut self) {
+        let need: Vec<_> = self.editor.case.objects.iter().filter(|o| o.visible).map(|o| (o.mesh.0.clone(), Some(o.zones.0.clone()).filter(|z| z.len() == o.mesh.verts.len())))
+            .chain(self.decor.meshes.iter().map(|m| (m.mesh.clone(), None))).collect();
+        for (m, zones) in need {
+            let key = (m.uid, zones.as_ref().map_or(0, |z| std::sync::Arc::as_ptr(z) as usize));
+            let frame = self.frame;
+            self.meshes.entry(key).or_insert_with(|| (self.gpu.upload(&m, zones.as_ref().map(|z| &z[..])), frame)).1 = frame;
+        }
+    }
+
+    pub fn draw_3d(&self, target: &mut Target) {
+        let key = |o: &Object| (o.mesh.uid, if o.zones.0.len() == o.mesh.verts.len() { std::sync::Arc::as_ptr(&o.zones.0) as usize } else { 0 });
+        let mut meshes: Vec<(f32, Draw)> = self.case().objects.iter().filter(|o| o.visible && !o.mesh.is_empty()).filter_map(|o| {
+            let mesh = match &self.session { Some(s) if s.id == o.id => &s.gpu, _ => &self.meshes.get(&key(o))?.0 };
+            let lift = if self.selected == Some(o.id) { 0.18 } else { 0.0 };
+            let mut color = [0, 1, 2].map(|k| o.color[k] + (1.0 - o.color[k]) * lift).to_vec();
+            color.push(o.color[3] * self.decor.faded.get(&o.id).copied().unwrap_or(1.0));
+            Some(((o.mesh.max - o.mesh.min).length(), Draw { mesh, pose: pose(o), color: color.try_into().unwrap(), look: self.look(o.id) }))
+        }).collect();
+        for m in &self.decor.meshes {
+            if let Some(g) = self.meshes.get(&(m.mesh.uid, 0)) {
+                meshes.push(((m.mesh.max - m.mesh.min).length() * m.pose.x_axis.length(), Draw { mesh: &g.0, pose: m.pose, color: m.color, look: Look { mode: [0.0, 0.0, 0.0, m.flat as u8 as f32], ..Default::default() } }));
+            }
+        }
+        meshes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let meshes: Vec<Draw> = meshes.into_iter().map(|m| m.1).collect();
+        let quads: Vec<_> = (0..3).filter(|k| self.show.planes_3d[*k]).filter_map(|k| self.slice_quad(k)).collect();
+        let mut bounds = self.bounds();
+        let extra = self.decor.meshes.iter().filter(|m| !m.mesh.is_empty()).map(|m| m.pose.transform_point3(m.mesh.center()).distance(bounds.0) + (m.mesh.max - m.mesh.min).length() / 2.0 * m.pose.x_axis.length());
+        bounds.1 = extra.fold(bounds.1, f32::max);
+        for q in &quads { bounds.1 = q.iter().fold(bounds.1, |r, c| r.max(c.distance(bounds.0))); }
+        bounds.1 += 5.0;
+        self.gpu.draw(target, &Frame {
+            view_proj: self.cam.view_proj(self.view_size(), bounds), axes: [self.cam.rot * Vec3::X, self.cam.rot * Vec3::Y, self.cam.back()],
+            meshes: &meshes, quads: &quads, deep_lines: &self.decor.deep, lines: &self.decor.lines, line_width: 2.0 * target.size[0] as f32 / self.view_size().x, clip: self.decor.clip, window: self.window, background: [0.17, 0.18, 0.20],
+        });
+    }
+
+    /// The 3D view alone, at the size asked for.
+    pub fn picture_3d(&mut self, size: [u32; 2]) -> Vec<u8> {
+        self.refresh_decor();
+        self.load();
+        let mut t = self.gpu.target(size);
+        self.draw_3d(&mut t);
+        let raw = self.gpu.pixels(&t);
+        crate::gpu::png(size, &raw)
+    }
+
+    fn draw_slice(&mut self, k: usize, target: &mut Target) {
+        let (right, up) = Plane::ALL[k].axes();
+        let n = right.cross(up);
+        let depth = self.cursor.dot(n);
+        let epoch = self.session.as_ref().map_or(0, |s| s.epoch + 1);
+        if self.contours[k].0 != Some((depth, self.editor.version, epoch)) {
+            let mut lines = Vec::new();
+            for o in self.case().objects.iter().filter(|o| o.visible && !o.mesh.is_empty()) {
+                let c = o.color.map(|c| (c * 255.0) as u8);
+                // The plane in the object's own coordinates.
+                let local = o.pose.inverse().transform_vector3(n.as_dvec3());
+                let d = (depth as f64 - o.pose.translation.dot(n.as_dvec3())) as f32;
+                let m = pose(o);
+                let cut = match &self.session { Some(s) if s.id == o.id => kernel::mesh::section(&s.sculpt.pos, &s.sculpt.tris, local.as_vec3(), d), _ => o.mesh.section(local.as_vec3(), d) };
+                lines.extend(cut.into_iter().map(|[a, b]| Line { a: m.transform_point3(a), b: m.transform_point3(b), color: [c[0], c[1], c[2], 255] }));
+            }
+            self.contours[k] = (Some((depth, self.editor.version, epoch)), lines);
+        }
+        let size = size_of(self.panes[k].rect.unwrap());
+        let half = size * self.slice_scale(k) / 2.0;
+        let c = self.slice_center(k);
+        let view = Mat4::from_cols(right.extend(0.0), up.extend(0.0), n.extend(0.0), c.extend(1.0)).inverse();
+        let quad = self.slice_quad(k);
+        self.gpu.draw(target, &Frame {
+            view_proj: kernel::glam::camera::rh::proj::directx::orthographic(-half.x, half.x, -half.y, half.y, -500.0, 500.0) * view, axes: [right, up, n], meshes: &[],
+            quads: quad.as_slice(), deep_lines: &[], lines: &self.contours[k].1, line_width: 1.4 * target.size[0] as f32 / size.x, clip: NO_CLIP, window: self.window, background: [0.0; 3],
+        });
+    }
+
+    // --- Handles
+
+    /// The movement being set in the open panel, or the chosen object when its handles are asked for. Nothing else has handles.
+    fn movable(&self) -> Option<Movable> {
+        if self.brush.is_some() || self.tool != Tool::None { return None; }
+        let preset = match self.active { Section::GenioMove => Some(Preset::Genio), Section::Lefort => Some(Preset::Lefort), _ => None };
+        let segment = preset.and_then(|p| movement::segment(self.case(), p)).or_else(|| self.object().filter(|o| self.active == Section::Condyle && o.movement.as_ref().is_some_and(|m| m.preset.proximal())));
+        if let Some(o) = segment.filter(|o| o.visible) && let Some(m) = &o.movement {
+            if m.locked { return None; }
+            let axes = movement::axes(self.case(), m)?;
+            let pivot = movement::world(self.case(), m).transform_point3(m.pivot).as_vec3();
+            return Some(Movable { id: o.id, pivot, axes: [axes.x_axis, -axes.y_axis, axes.z_axis].map(|a| a.as_vec3()), slides: !m.preset.proximal() });
+        }
+        if !self.show.handles { return None; }
+        let o = self.object().filter(|o| !o.locked && o.visible && o.movement.is_none())?;
+        Some(Movable { id: o.id, pivot: o.center().as_vec3(), axes: AXES, slides: true })
+    }
+
+    /// (index 0-2 arrow, 3-5 ring; polyline in points)
+    fn handles(&self) -> Vec<(usize, Vec<Vec2>)> {
+        let Some(h) = self.movable() else { return vec![] };
+        let (size, pivot) = (self.view_size(), h.pivot);
+        let Some(c) = self.cam.project(pivot, size) else { return vec![] };
+        let depth = if self.cam.ortho { 1.0 } else { (self.cam.eye() - pivot).dot(self.cam.back()) / self.cam.dist };
+        let l = HANDLE * self.cam.mm_per_pixel(size) * depth;
+        let mut out = Vec::new();
+        for (i, a) in h.axes.iter().enumerate() {
+            if h.slides && a.dot(self.cam.back()).abs() < 0.97 && let Some(p) = self.cam.project(pivot + *a * l, size) { out.push((i, vec![c, p])); }
+            let (u, w) = a.any_orthonormal_pair();
+            let at = |t: f32| (u * t.cos() + w * t.sin()) * l * 0.72;
+            // Front half only, so the far side does not confuse the hand.
+            let ring: Vec<_> = (0..=96).map(|t| at(t as f32 / 96.0 * std::f32::consts::TAU)).collect();
+            let full = a.dot(self.cam.back()).abs() > 0.97;
+            for run in ring.split(|d| !full && d.dot(self.cam.back()) < -0.02 * l) {
+                if run.len() > 1 { out.push((3 + i, run.iter().filter_map(|d| self.cam.project(pivot + *d, size)).collect())); }
+            }
+        }
+        out
+    }
+
+    fn handle_at(&self, p: Vec2) -> Option<usize> {
+        self.handles().iter().flat_map(|(i, line)| line.windows(2).map(move |s| {
+            let (d, w) = (s[1] - s[0], p - s[0]);
+            (*i, (w - d * (w.dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0)).length())
+        })).filter(|(_, d)| *d < 8.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+    }
+
+
+    fn start_grab(&mut self, kind: Kind, modal: bool, p: Vec2) {
+        // From the keyboard: the panel's segment first, else the chosen object.
+        let target = self.movable().map(|m| (m.id, m.pivot, m.slides)).or_else(|| self.object().map(|o| (o.id, o.movement.as_ref().map_or(o.center(), |m| movement::world(self.case(), m).transform_point3(m.pivot)).as_vec3(), !o.movement.as_ref().is_some_and(|m| m.preset.proximal()))));
+        let Some((id, pivot, slides)) = target else { self.warn("Choisissez d'abord un objet"); return };
+        if self.job.is_some() { return; }
+        let o = self.case().get(id).unwrap();
+        let name = o.name.clone();
+        if o.movement.as_ref().is_some_and(|m| m.locked) { self.warn(format!("Le mouvement de {name} est verrouillé")); return; }
+        if o.locked && o.movement.is_none() { self.warn(format!("{name} est verrouillé : ouvrez son cadenas pour le déplacer")); return; }
+        if let Some((_, lead)) = tools::carried_by(self.case(), id) { self.warn(format!("{name} suit {lead} : bougez {lead}")); return; }
+        if !slides && matches!(kind, Kind::Move(_)) { self.warn("Ce segment tourne seulement autour de son condyle"); return; }
+        let start = if o.movement.is_some() { movement::current(o) } else { o.pose };
+        self.end_sculpt();
+        self.grab = Some(Grab::new(Grabbed::Object(id), start, pivot, kind, modal, p));
+    }
+
+    fn grab_axes(&self) -> [Vec3; 3] {
+        let m = self.grab.as_ref().and_then(|g| { let Grabbed::Object(id) = g.what; self.case().get(id) }).and_then(|o| o.movement.as_ref()).and_then(|m| movement::axes(self.case(), m));
+        // As in Blender the keys X, Y, Z follow the patient's own directions: left, back, up.
+        m.map_or([Vec3::X, Vec3::Y, Vec3::Z], |a| [a.x_axis, a.y_axis, a.z_axis].map(|a| a.as_vec3()))
+    }
+
+    fn apply_grab(&mut self, steps: bool) {
+        let Some(g) = &self.grab else { return };
+        let (q, t) = g.movement(&self.cam, self.view_size(), steps);
+        let (Grabbed::Object(id), start, c) = (g.what, g.start, g.pivot.as_dvec3());
+        let q = DQuat::from_xyzw(q.x as f64, q.y as f64, q.z as f64, q.w as f64).normalize();
+        let to = DAffine3::from_translation(t.as_dvec3() + c) * DAffine3::from_quat(q) * DAffine3::from_translation(-c) * start;
+        self.slide("Déplacer", |case| {
+            if case.get(id).is_some_and(|o| o.movement.is_some()) { movement::set_world(case, id, to); }
+            else if let Some(o) = case.get_mut(id) { o.pose = to; tools::moved_by_hand(case, id); }
+        });
+    }
+
+    fn end_grab(&mut self, keep: bool) {
+        if self.grab.take().is_none() { return; }
+        if keep { self.editor.release(); } else { self.editor.abandon(); }
+        self.redraw();
+    }
+
+    // --- Mouse and keyboard
+
+    fn pane_at(&self, p: Pos2) -> Option<usize> { self.panes.iter().position(|q| q.rect.is_some_and(|r| r.contains(p))) }
+    /// Nothing of the interface lies over this point.
+    fn bare(&self, p: Pos2) -> bool { self.ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background) }
+
+    /// The placed point under the mouse, of those the open panel lets move.
+    fn spot_at(&self, p: Vec2) -> Option<Spot> {
+        let size = self.view_size();
+        self.decor.spots.iter().filter(|s| s.moves).filter_map(|s| {
+            let d = self.cam.project(s.at.as_vec3(), size)?.distance(p);
+            let r = s.radius / self.cam.mm_per_pixel(size);
+            (d < r.max(6.0) + 3.0).then_some((d, s.what.clone()))
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+    }
+
+    pub fn events(&mut self, ctx: &egui::Context) {
+        let (events, mods) = ctx.input(|i| (i.events.clone(), i.modifiers));
+        if self.brush.is_some() && (mods != self.mods || !events.is_empty()) { self.panes[3].dirty = true; }
+        self.mods = mods;
+        let typing = ctx.egui_wants_keyboard_input();
+        for e in events {
+            match e {
+                Event::PointerButton { pos, button, pressed: true, modifiers } => if self.bare(pos) { self.press(pos, button, modifiers) },
+                Event::PointerButton { button, pressed: false, .. } => self.release(button),
+                Event::PointerMoved(p) => self.motion(v(p), mods),
+                Event::MouseWheel { unit, delta, phase, source, modifiers } => if self.bare(self.pointer.to_array().into()) { self.wheel(unit, v(delta.to_pos2()), phase, source, modifiers) },
+                Event::Zoom(f) => if self.bare(self.pointer.to_array().into()) { match self.pane_at(self.pointer.to_array().into()) {
+                    Some(3) => { self.anim = None; self.cam = self.cam.zoomed(f); self.panes[3].dirty = true; }
+                    Some(k) => self.zoom_slice(k, f),
+                    None => {}
+                } },
+                Event::Text(t) => if let Some(g) = &mut self.grab {
+                    g.typed.extend(t.chars().filter(|c| c.is_ascii_digit() || ".,-".contains(*c)));
+                    self.apply_grab(mods.ctrl);
+                },
+                Event::Key { key, pressed: true, modifiers, .. } if !typing => self.key(key, modifiers),
+                Event::ModifiersChanged(m) => if self.grab.is_some() { self.apply_grab(m.ctrl); },
+                _ => {}
+            }
+        }
+    }
+
+    pub fn press(&mut self, pos: Pos2, button: B, m: Modifiers) {
+        let Some(k) = self.pane_at(pos) else { return };
+        self.pointer = v(pos);
+        self.notes.retain(|n| !n.bad);
+        self.panes[3].dirty = true;
+        let p = v(pos) - v(self.panes[k].rect.unwrap().min);
+        if self.grab.as_ref().is_some_and(|g| g.modal) && button != B::Middle {
+            self.end_grab(button == B::Primary);
+            return;
+        }
+        if self.resize.is_some() { self.end_resize(button == B::Primary); return; }
+        if k == 3 {
+            self.anim = None;
+            if button == B::Primary && let Some(s) = self.stroke_at(p, m) { self.drag = Some(s); return; }
+            self.drag = match button {
+                B::Primary => match self.handle_at(p) {
+                    Some(h) => {
+                        let a = self.movable().unwrap().axes[h % 3];
+                        self.start_grab(if h < 3 { Kind::Move(Some(a)) } else { Kind::Turn(Some(a)) }, false, p);
+                        Some(Drag::Handle)
+                    }
+                    None => match self.spot_at(p) {
+                        Some(s) if self.job.is_none() => Some(Drag::Spot(s)),
+                        _ => Some(Drag::Press { from: p, shift: m.shift }),
+                    },
+                },
+                B::Middle if m.shift => Some(Drag::Pan),
+                B::Middle if m.ctrl => Some(Drag::Dolly),
+                B::Middle => Some(Drag::Orbit { from: p, start: self.cam }),
+                _ => None,
+            };
+        } else {
+            if button == B::Primary && self.tool.takes_slices() { let at = self.slice_point(k, p); tools::click_slice(self, k, at); return; }
+            self.drag = match (button, &self.drag) {
+                (B::Primary, Some(Drag::Window)) | (B::Secondary, Some(Drag::Cross(_))) => Some(Drag::Scroll(k, 0.0)),
+                (B::Primary, _) => { self.set_cursor(self.slice_point(k, p)); Some(Drag::Cross(k)) }
+                (B::Secondary, _) => Some(Drag::Window),
+                (B::Middle, _) => Some(Drag::SlicePan(k)),
+                _ => None,
+            };
+        }
+    }
+
+    pub fn release(&mut self, button: B) {
+        if button == B::Middle || self.grab.as_ref().is_none_or(|g| !g.modal) {
+            match self.drag.take() {
+                Some(Drag::Handle) => self.end_grab(true),
+                Some(Drag::Stroke { .. }) => {
+                    if let Some(s) = &mut self.session { let step = s.sculpt.finish(); if !step.is_empty() { s.undo.push(step); s.redo.clear(); } }
+                    self.redraw();
+                }
+                Some(Drag::Spot(_)) => { self.editor.release(); self.redraw(); }
+                Some(Drag::Press { from, shift }) => {
+                    if self.tool != Tool::None {
+                        if let Some(h) = tools::aim(self, from) { tools::click(self, h); } else if self.tool.needs_surface() { self.warn("Cliquez sur une surface visible"); }
+                    } else if self.brush.is_none() {
+                        // Like Blender: what is locked lets the click through.
+                        let hit = self.pick_where(self.cam.ray(from, self.view_size()), |o| !o.locked).map(|h| h.object);
+                        if !(shift && hit.is_none()) { self.selected = hit; }
+                    }
+                    self.redraw();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn motion(&mut self, at: Vec2, m: Modifiers) {
+        let delta = at - std::mem::replace(&mut self.pointer, at);
+        let size = self.view_size();
+        let p = at - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min));
+        if let (Some(d), Some(b)) = (&self.resize, self.brush) {
+            let r = p.distance(d.centre);
+            if d.strength { self.strength[b as usize] = (1.0 - (r - DIAL.0) / (DIAL.1 - DIAL.0)).clamp(0.0, 1.0); } else { self.brush_radius = r.clamp(3.0, 400.0); }
+            return;
+        }
+        if self.tool != Tool::None || !self.decor.spots.is_empty() { self.panes[3].dirty = true; }
+        if let Some(Drag::Press { from, shift }) = self.drag && (p - from).length() > CLICK_MOVE {
+            self.drag = Some(if shift { Drag::Pan } else { Drag::Orbit { from, start: self.cam } });
+        }
+        match self.drag.clone() {
+            Some(Drag::Orbit { from, start }) => { self.cam = start.orbit(from, p, size); self.panes[3].dirty = true; }
+            Some(Drag::Pan) => { self.cam = self.cam.panned(delta, size); self.panes[3].dirty = true; }
+            Some(Drag::Dolly) => { self.cam = self.cam.zoomed((-delta.y * 0.006).exp()); self.panes[3].dirty = true; }
+            Some(Drag::Cross(k)) => { let q = at - v(self.panes[k].rect.unwrap().min); self.set_cursor(self.slice_point(k, q)); }
+            Some(Drag::Window) => {
+                let s = self.window.0.max(50.0) / 300.0;
+                self.window = ((self.window.0 + delta.x * s).max(1.0), self.window.1 + delta.y * s);
+                self.redraw();
+            }
+            Some(Drag::Scroll(k, rest)) => {
+                let rest = rest - delta.y / 3.0;
+                if rest.trunc() != 0.0 { self.step_slice(k, rest.trunc() as i32); }
+                self.drag = Some(Drag::Scroll(k, rest.fract()));
+            }
+            Some(Drag::SlicePan(k)) => { self.pan[k] += Vec2::new(-delta.x, delta.y) * self.slice_scale(k); self.panes[k].dirty = true; }
+            Some(Drag::Handle) | None => if let Some(g) = &mut self.grab {
+                g.drag(&self.cam, size, p, m.shift);
+                self.apply_grab(m.ctrl);
+            },
+            Some(Drag::Press { .. }) => {}
+            Some(Drag::Spot(s)) => if let Some(h) = tools::aim_for(self, &s, p) { tools::move_spot(self, &s, h); },
+            Some(mut s @ Drag::Stroke { .. }) => { self.stroke_to(&mut s, p); self.drag = Some(s); }
+        }
+    }
+
+    fn zoom_slice(&mut self, k: usize, f: f32) { self.zoom[k] = (self.slice_scale(k) / f).clamp(0.01, 2.0); self.panes[k].dirty = true; }
+
+    fn wheel(&mut self, unit: MouseWheelUnit, delta: Vec2, phase: TouchPhase, source: MouseWheelSource, m: Modifiers) {
+        // After the fingers leave the trackpad, macOS keeps sending a dying movement: Blender ignores it, so do we.
+        match phase {
+            TouchPhase::Start => self.coasting = delta != Vec2::ZERO && self.ended.is_some_and(|t| t.elapsed().as_millis() < 60),
+            TouchPhase::End | TouchPhase::Cancel => { self.ended = Some(Instant::now()); self.wheel_rest = 0.0; }
+            _ => {}
+        }
+        if self.coasting || delta == Vec2::ZERO { return; }
+        let Some(k) = self.pane_at(self.pointer.to_array().into()) else { return };
+        let fingers = source == MouseWheelSource::Trackpad || (source == MouseWheelSource::Unknown && unit == MouseWheelUnit::Point);
+        let notches = if unit == MouseWheelUnit::Point { delta.y / 40.0 } else { delta.y };
+        if k == 3 {
+            self.anim = None;
+            let (size, p) = (self.view_size(), self.pointer - v(self.panes[3].rect.unwrap().min));
+            self.cam = match (fingers, m) {
+                (true, m) if m.ctrl || m.command => self.cam.zoomed((delta.y * 0.01).exp()),
+                (true, m) if m.shift => self.cam.panned(delta, size),
+                (true, _) => self.cam.orbit(p, p + delta, size),
+                (false, _) => self.cam.zoomed(1.2f32.powf(notches)),
+            };
+            self.panes[3].dirty = true;
+        } else if m.ctrl || m.command {
+            self.zoom_slice(k, if fingers { (delta.y * 0.01).exp() } else { 1.2f32.powf(notches) });
+        } else {
+            self.wheel_rest += if fingers { delta.y / TRACKPAD_PER_SLICE } else if notches.abs() < 1.0 { notches.signum() } else { notches };
+            let n = self.wheel_rest.trunc();
+            self.wheel_rest -= n;
+            if n != 0.0 { self.step_slice(k, n as i32); }
+        }
+    }
+
+    fn key(&mut self, key: Key, m: Modifiers) {
+        if key == Key::Z && (m.command || m.ctrl) {
+            if self.grab.is_some() { self.end_grab(false); } else { self.undo(m.shift); }
+            return;
+        }
+        let axes = self.grab_axes();
+        if let Some(g) = &mut self.grab {
+            let axis = |g: &mut Grab, a| { let k = if matches!(g.kind, Kind::Move(_)) { Kind::Move(Some(a)) } else { Kind::Turn(Some(a)) }; g.restart(k); };
+            match key {
+                Key::X => axis(g, axes[0]),
+                Key::Y => axis(g, axes[1]),
+                Key::Z => axis(g, axes[2]),
+                Key::G => g.restart(Kind::Move(None)),
+                Key::R => g.restart(Kind::Turn(None)),
+                Key::Backspace => { g.typed.pop(); }
+                Key::Enter => return self.end_grab(true),
+                Key::Escape => return self.end_grab(false),
+                _ => return,
+            }
+            return self.apply_grab(m.ctrl);
+        }
+        if matches!(self.drag, Some(Drag::Stroke { .. })) || self.pane_at(self.pointer.to_array().into()).is_none() && !matches!(key, Key::S | Key::O | Key::Escape) { return; }
+        let size = self.view_size();
+        let p = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min));
+        if self.brush.is_some() {
+            match key {
+                Key::Escape | Key::Enter if self.resize.is_some() => return self.end_resize(key == Key::Enter),
+                Key::Escape => return self.stop_brush(),
+                // The circle appears with its edge under the mouse, like Blender: pull to enlarge.
+                Key::F if m.shift => {
+                    // Like Blender: towards the centre = stronger.
+                    let s = self.strength[self.brush.unwrap() as usize];
+                    self.resize = Some(Dial { centre: p - Vec2::X * (DIAL.0 + (1.0 - s) * (DIAL.1 - DIAL.0)), before: s, strength: true });
+                    return;
+                }
+                Key::F => { self.resize = Some(Dial { centre: p - Vec2::X * self.brush_radius, before: self.brush_radius, strength: false }); return; }
+                Key::OpenBracket => { self.brush_radius = (self.brush_radius / 1.15).max(3.0); return; }
+                Key::CloseBracket => { self.brush_radius = (self.brush_radius * 1.15).min(400.0); return; }
+                Key::M if m.alt => return self.set_masks(|_| 0.0),
+                Key::I if m.ctrl || m.command => return self.set_masks(|m| 1.0 - m),
+                Key::G | Key::R => return,
+                _ => {}
+            }
+        }
+        if self.tool != Tool::None {
+            match key {
+                Key::Escape => return tools::stop(self),
+                Key::Enter => return tools::finish(self),
+                Key::Backspace => return tools::back(self),
+                _ => {}
+            }
+        }
+        match key {
+            Key::S if m.command => return self.save(m.shift),
+            Key::O if m.command => return crate::panels::ask_files(self),
+            Key::W => { self.show.wire = !self.show.wire; self.panes[3].dirty = true; return; }
+            Key::H if m.alt => { self.isolated = None; self.now("Tout montrer", |c| { for o in &mut c.objects { o.visible = true; } Ok(()) }); return; }
+            Key::H => {
+                let Some(id) = self.selected else { return };
+                let others = m.shift;
+                self.now(if others { "Cacher les autres" } else { "Cacher" }, |c| { for o in &mut c.objects { if (o.id == id) != others { o.visible = false; } } Ok(()) });
+                return;
+            }
+            Key::Slash => return self.isolate(),
+            Key::X | Key::Delete => return crate::panels::delete_selected(self),
+            Key::Escape => { self.selected = None; self.show.handles = false; self.redraw(); return; }
+            _ => {}
+        }
+        let base = self.anim.map_or(self.cam, |a| a.1);
+        let turn = |x: f32, y: f32| base.turned(Quat::from_rotation_y(y.to_radians()) * Quat::from_rotation_x(x.to_radians()));
+        let other = m.ctrl || m.command;
+        let to = match key {
+            Key::Num1 => self.facing(base, if other { Axis::Back } else { Axis::Front }),
+            Key::Num3 => self.facing(base, if other { Axis::Left } else { Axis::Right }),
+            Key::Num7 => self.facing(base, if other { Axis::Bottom } else { Axis::Top }),
+            Key::Num9 => base.turned(Quat::from_rotation_y(std::f32::consts::PI)),
+            Key::Num4 => turn(0.0, -15.0),
+            Key::Num6 => turn(0.0, 15.0),
+            Key::Num8 => turn(-15.0, 0.0),
+            Key::Num2 => turn(15.0, 0.0),
+            Key::Num5 => { self.cam.ortho = !self.cam.ortho; self.cam.auto_ortho = false; self.anim = None; self.panes[3].dirty = true; return; }
+            Key::Home => base.framed(self.bounds(), size),
+            Key::Period => {
+                let Some(o) = self.object() else { return };
+                base.framed((o.center().as_vec3(), (o.mesh.max - o.mesh.min).length() / 2.0), size)
+            }
+            Key::C => {
+                Camera { center: self.pick(p).map_or_else(|| self.cam.at_center_depth(p, size), |h| h.at.as_vec3()), ..base }
+            }
+            Key::G => return self.start_grab(Kind::Move(None), true, p),
+            Key::R => return self.start_grab(Kind::Turn(None), true, p),
+            _ => return,
+        };
+        self.go(to);
+    }
+
+    /// Blender's axis views, turned with the patient's frame once it is built.
+    pub fn facing(&self, base: Camera, axis: Axis) -> Camera {
+        let mut c = base.axis(axis);
+        if let Some(f) = self.case().frame { c.rot = (Quat::from_mat3(&f.matrix3.as_mat3()) * c.rot).normalize(); }
+        c
+    }
+
+    fn end_resize(&mut self, keep: bool) {
+        let (Some(d), Some(b)) = (self.resize.take(), self.brush) else { return };
+        if !keep { if d.strength { self.strength[b as usize] = d.before; } else { self.brush_radius = d.before; } }
+        self.panes[3].dirty = true;
+    }
+
+    // --- Overlays
+
+    fn overlay_slice(&self, ui: &egui::Ui, k: usize) {
+        let r = self.panes[k].rect.unwrap();
+        let paint = ui.painter().with_clip_rect(r);
+        let plane = Plane::ALL[k];
+        let text = |at: Pos2, a: Align2, s: String, c: Color32| { paint.text(at + vec2(1.0, 1.0), a, &s, FontId::proportional(12.0), Color32::BLACK); paint.text(at, a, s, FontId::proportional(12.0), c); };
+        let c = r.min + egui::Vec2::from(self.slice_pixel(k, self.cursor).to_array());
+        let line = Stroke::new(1.0, Color32::from_rgba_unmultiplied(80, 200, 255, 130));
+        for (a, b) in [(pos2(r.left(), c.y), pos2(c.x - 9.0, c.y)), (pos2(c.x + 9.0, c.y), pos2(r.right(), c.y)), (pos2(c.x, r.top()), pos2(c.x, c.y - 9.0)), (pos2(c.x, c.y + 9.0), pos2(c.x, r.bottom()))] { paint.line_segment([a, b], line); }
+        let l = plane.letters();
+        for (at, a, s) in [(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, l[0]), (r.right_center() - vec2(5.0, 0.0), Align2::RIGHT_CENTER, l[1]), (r.center_bottom() - vec2(0.0, 4.0), Align2::CENTER_BOTTOM, l[2]), (r.center_top() + vec2(0.0, 4.0), Align2::CENTER_TOP, l[3])] { text(at, a, s.into(), Color32::from_rgb(255, 210, 90)); }
+        if let Some(vol) = &self.case().scan {
+            let (i, n) = vol.index(plane, self.cursor);
+            text(r.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, format!("{}  {i} / {n}", plane.name()), Color32::WHITE);
+            if self.pane_at(self.pointer.to_array().into()) == Some(k) && let Some(g) = vol.sample(self.slice_point(k, self.pointer - v(r.min))) {
+                text(r.left_bottom() + vec2(6.0, -4.0), Align2::LEFT_BOTTOM, format!("gris {g:.0}   F {:.0} / N {:.0}", self.window.0, self.window.1), Color32::LIGHT_GRAY);
+            }
+        } else { text(r.center(), Align2::CENTER_CENTER, "Pas de CBCT".into(), Color32::GRAY); }
+    }
+
+    fn overlay_3d(&self, ui: &egui::Ui) {
+        let r = self.panes[3].rect.unwrap();
+        let paint = ui.painter().with_clip_rect(r);
+        let at = |p: Vec2| r.min + egui::Vec2::from(p.to_array());
+        let hot = if self.grab.is_none() { self.handle_at(self.pointer - v(r.min)) } else { None };
+        if self.grab.as_ref().is_none_or(|g| !g.modal) {
+            for (i, line) in self.handles() {
+                let c = if hot == Some(i) { Color32::from_rgb(255, 235, 120) } else { COLORS[i % 3] };
+                let points: Vec<_> = line.iter().map(|p| at(*p)).collect();
+                if i < 3 { paint.arrow(points[0], points[1] - points[0], Stroke::new(3.0, c)); } else { paint.add(egui::Shape::line(points, Stroke::new(2.5, c))); }
+            }
+        }
+        if let Some(b) = self.brush {
+            let color = match b { Brush::Smooth => Color32::from_rgb(120, 200, 255), Brush::Inflate => Color32::from_rgb(255, 150, 110), Brush::Mask => Color32::from_gray(230) };
+            let label = |c: Pos2, t: String| { paint.text(c + vec2(1.0, 1.0), Align2::CENTER_CENTER, &t, FontId::proportional(17.0), Color32::BLACK); paint.text(c, Align2::CENTER_CENTER, t, FontId::proportional(17.0), Color32::WHITE); };
+            if let Some(d) = &self.resize {
+                let c = at(d.centre);
+                if d.strength {
+                    let s = self.strength[b as usize];
+                    paint.circle_filled(c, DIAL.1, Color32::from_black_alpha(70));
+                    paint.circle_filled(c, DIAL.0 + (1.0 - s) * (DIAL.1 - DIAL.0), color.gamma_multiply(0.15 + 0.6 * s));
+                    for r in [DIAL.0, DIAL.1] { paint.circle_stroke(c, r, Stroke::new(1.0, Color32::from_white_alpha(120))); }
+                    label(c, format!("Force {s:.2}").replace('.', ","));
+                } else {
+                    paint.circle_stroke(c, self.brush_radius, Stroke::new(1.5, color));
+                    label(c, format!("{:.1} mm", 2.0 * self.zone.map_or(self.brush_radius * self.cam.mm_per_pixel(self.view_size()), |z| z.radius)).replace('.', ","));
+                }
+            } else {
+                // On the copy the region itself is drawn on the surface; elsewhere, a plain thin circle.
+                let c = self.pointer - v(r.min);
+                if self.zone.is_some() { paint.circle_filled(at(c), 2.0, Color32::WHITE); }
+                else if self.drag.is_none() && Rect::from_min_size(Pos2::ZERO, r.size()).contains(pos2(c.x, c.y)) { paint.circle_stroke(at(c), self.brush_radius, Stroke::new(1.0, Color32::from_gray(130))); }
+            }
+        }
+        if let Some(g) = &self.grab {
+            let (q, t) = g.movement(&self.cam, self.view_size(), self.mods.ctrl);
+            let to = g.pivot + t;
+            let angle = q.to_axis_angle().1.to_degrees();
+            let text = if matches!(g.kind, Kind::Turn(_)) { format!("{angle:.1}°").replace('.', ",") } else { words(t) };
+            if let Some(c) = self.cam.project(to, self.view_size()) {
+                paint.text(at(c) + vec2(14.0, -HANDLE - 12.0), Align2::LEFT_BOTTOM, if g.typed.is_empty() { text } else { format!("{text}   [{}]", g.typed) }, FontId::proportional(17.0), Color32::from_rgb(255, 235, 120));
+            }
+        }
+        let name = if self.cam.ortho { "Orthographique" } else { "Perspective" };
+        paint.text(r.left_top() + vec2(8.0, 6.0), Align2::LEFT_TOP, name, FontId::proportional(13.0), Color32::LIGHT_GRAY);
+        // Names beside the points the open panel shows.
+        for s in &self.decor.spots {
+            if s.label.is_empty() { continue; }
+            if let Some(p) = self.cam.project(s.at.as_vec3(), self.view_size()) { text(&paint, at(p) + vec2(8.0, -2.0), Align2::LEFT_CENTER, &s.label, 12.0, Color32::from_rgb(255, 240, 200)); }
+        }
+        let mouse = self.pointer - v(r.min);
+        if self.tool == Tool::None && self.drag.is_none() && let Some(s) = self.spot_at(mouse) && let Some(name) = tools::spot_name(self.case(), &s) {
+            text(&paint, at(mouse) + vec2(14.0, 16.0), Align2::LEFT_TOP, &format!("{name} : glisser pour déplacer"), 13.0, Color32::from_rgb(255, 235, 120));
+        }
+        if let Some(t) = tools::prompt(self) {
+            let g = ui.painter().layout(t, FontId::proportional(15.0), Color32::WHITE, r.width() - 60.0);
+            let b = Rect::from_center_size(pos2(r.center().x, r.top() + 22.0 + g.size().y / 2.0), g.size() + vec2(24.0, 12.0));
+            paint.rect_filled(b, 6.0, Color32::from_rgba_unmultiplied(30, 70, 120, 235));
+            paint.galley(b.min + vec2(12.0, 6.0), g, Color32::WHITE);
+        }
+        for l in &self.decor.labels {
+            if let Some(p) = self.cam.project(l.0.as_vec3(), self.view_size()) { text(&paint, at(p) + vec2(6.0, -6.0), Align2::LEFT_BOTTOM, &l.1, 13.0, l.2); }
+        }
+    }
+
+    /// Show only the chosen object, then everything as it was.
+    pub fn isolate(&mut self) {
+        if let Some(before) = self.isolated.take() {
+            self.now("Tout revoir", |c| { for (id, seen) in before { if let Some(o) = c.get_mut(id) { o.visible = seen; } } Ok(()) });
+        } else if let Some(id) = self.selected {
+            self.isolated = Some(self.case().objects.iter().map(|o| (o.id, o.visible)).collect());
+            self.now("Isoler", |c| { for o in &mut c.objects { o.visible = o.id == id; } Ok(()) });
+        }
+    }
+
+    pub fn can_wire(&self) -> bool { self.state.device.features().contains(FEATURES) }
+
+    /// The views, in what the panels leave.
+    pub fn central(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
+            let all = ui.available_rect_before_wrap();
+            let slices = self.show.slices && self.case().scan.is_some();
+            let (w, h, gap) = (if slices { (all.width() * 0.27).round() } else { 0.0 }, all.height() / 3.0, 2.0);
+            let mut rects: [Option<Rect>; 4] = std::array::from_fn(|k| (slices).then(|| Rect::from_min_size(all.min + vec2(0.0, h * k as f32), vec2(w - gap, h - gap))));
+            rects[3] = Some(Rect::from_min_max(all.min + vec2(w, 0.0), all.max));
+            for (k, r) in rects.into_iter().enumerate() {
+                if self.panes[k].rect != r { self.panes[k].rect = r; self.panes[k].dirty = true; }
+                let Some(r) = r else { continue };
+                self.draw(k, ui.ctx().pixels_per_point());
+                ui.allocate_rect(r, Sense::hover());
+                if let Some(id) = self.panes[k].id { ui.painter().image(id, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
+                if k < 3 { self.overlay_slice(ui, k); }
+            }
+            self.overlay_3d(ui);
+        });
+    }
+}
+
+pub fn text(paint: &egui::Painter, at: Pos2, a: Align2, s: &str, size: f32, c: Color32) {
+    paint.text(at + vec2(1.0, 1.0), a, s, FontId::proportional(size), Color32::BLACK);
+    paint.text(at, a, s, FontId::proportional(size), c);
+}

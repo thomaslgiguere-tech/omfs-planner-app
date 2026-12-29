@@ -1,0 +1,38 @@
+# Données de patients : jamais dans git
+*.stl
+*.STL
+*.obj
+*.OBJ
+*.ply
+*.PLY
+*.3mf
+*.goo
+*.dcm
+*.DCM
+*.nrrd
+*.nii
+*.nii.gz
+*.mha
+*.mhd
+*.npz
+*.blend
+*.blend1
+*.omfs
+data/
+cases/
+cas/
+
+# Modèles IA et fichiers produits
+*.pth
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+.DS_Store
+
+# Rust
+target/
+*.bin
+*.npz
+.venv/

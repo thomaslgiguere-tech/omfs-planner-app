@@ -1,0 +1,13 @@
+[package]
+name = "os_ouverts"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+glam = { version = "0.33.12", features = ["bytemuck"] }
+manifold3d = "0.5.1"
+parry3d = "0.31.1"
+rayon = "1"
+
+[profile.release]
+debug = 1

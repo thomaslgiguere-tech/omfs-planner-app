@@ -1,0 +1,403 @@
+//! The state of the window, long calculations in the background, files, sculpting.
+use crate::camera::Camera;
+use crate::decor::Decor;
+use crate::gpu::{Gpu, GpuMesh, Line, Target};
+use crate::grab::Grab;
+use crate::tools::Tool;
+use crate::view::{Dial, Drag};
+use eframe::egui::{self, Modifiers, Rect};
+use eframe::egui_wgpu::RenderState;
+use kernel::glam::{Vec2, Vec3};
+use kernel::sculpt::{Before, Brush, Sculpt};
+use kernel::Progress;
+use plan::case::{Action, Case, Editor, Id, Object, Shape, Zones};
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// The panels, in the add-on's order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Section { Case, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Print, Assistant }
+impl Section { pub const ALL: [Section; 21] = { use Section::*; [Case, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Print, Assistant] }; }
+
+plan::choices! {
+    /// Parts of the application one can do without. What is not in one of them is always there.
+    pub enum Module { Genio = "Génioplastie", Ortho = "Orthognathique", Occlusion = "Occlusion et splints", Model = "Modèles imprimés", Guide = "Guides et atelier" }
+}
+impl Section {
+    pub fn module(self) -> Option<Module> {
+        use Section::*;
+        Some(match self {
+            Genio | GenioMove => Module::Genio,
+            Ortho | Lefort | Condyle | Ceph => Module::Ortho,
+            Registration | Intermediate | Occlusion | Splint => Module::Occlusion,
+            Model => Module::Model,
+            Guide | Text => Module::Guide,
+            Case | Objects | View | Analysis | Landmarks | Frame | Print | Assistant => return None,
+        })
+    }
+}
+
+pub enum After { Commit, Opened(PathBuf), Saved(PathBuf, u64) }
+pub struct Job { pub label: String, pub progress: Arc<Progress>, rx: Receiver<Result<(Case, String), String>>, pub started: Instant, after: After }
+
+/// Files chosen in the computer's own window, and what to do with them.
+type Chosen = Box<dyn FnOnce(&mut App, Vec<PathBuf>) + Send>;
+
+/// The object under the brushes: strokes are undone one by one, then the whole becomes one step.
+pub struct Session { pub id: Id, pub sculpt: Sculpt, pub gpu: GpuMesh, pub undo: Vec<Vec<Before>>, pub redo: Vec<Vec<Before>>, pub epoch: u64 }
+
+/// Region under the brush.
+#[derive(Clone, Copy)]
+pub struct Zone { pub centre: Vec3, pub radius: f32 }
+
+#[derive(Default)]
+pub struct Pane { pub target: Option<Target>, pub id: Option<egui::TextureId>, pub rect: Option<Rect>, pub dirty: bool }
+
+pub struct Note { pub text: String, pub bad: bool, pub at: Instant }
+
+/// What the view shows besides the objects.
+pub struct Show { pub slices: bool, pub planes_3d: [bool; 3], pub landmarks: bool, pub wire: bool, pub table: bool, pub handles: bool }
+
+pub struct App {
+    pub ctx: egui::Context,
+    pub state: RenderState,
+    pub gpu: Gpu,
+    pub editor: Editor,
+    pub path: Option<PathBuf>,
+    /// Surfaces on the graphics card, and the last frame that used them.
+    pub meshes: HashMap<(u64, usize), (GpuMesh, u64)>,
+    pub frame: u64,
+    scan: usize,
+    seen: (u64, bool),
+    pub cam: Camera,
+    pub anim: Option<(Camera, Camera, Instant)>,
+    pub panes: [Pane; 4], // axial, sagittal, coronal, 3D
+    pub cursor: Vec3,
+    pub window: (f32, f32),
+    pub zoom: [f32; 3], // mm per point, 0 = fitted
+    pub pan: [Vec2; 3],
+    pub contours: [(Option<(f32, u64, u64)>, Vec<Line>); 3],
+    /// The object being worked on.
+    pub selected: Option<Id>,
+    pub grab: Option<Grab>,
+    pub drag: Option<Drag>,
+    pub pointer: Vec2,
+    pub wheel_rest: f32,
+    pub ended: Option<Instant>,
+    pub coasting: bool,
+    pub mods: Modifiers,
+    pub tool: Tool,
+    pub open: BTreeSet<Section>,
+    /// The panel in use: only its helpers are drawn.
+    pub active: Section,
+    pub show: Show,
+    pub decor: Decor,
+    pub brush: Option<Brush>,
+    pub session: Option<Session>,
+    pub brush_radius: f32,
+    pub strength: [f32; 3],
+    pub surface_reach: bool,
+    pub resize: Option<Dial>,
+    pub zone: Option<Zone>,
+    pub job: Option<Job>,
+    chosen: (Sender<(Chosen, Vec<PathBuf>)>, Receiver<(Chosen, Vec<PathBuf>)>),
+    pub notes: Vec<Note>,
+    check: Receiver<Vec<String>>,
+    /// The cutting engine's own check at start: `Some(empty)` = right.
+    pub engine: Option<Vec<String>>,
+    pub isolated: Option<Vec<(Id, bool)>>,
+    pub ui: crate::panels::Ui,
+    waiting: Vec<PathBuf>,
+    pub remote: crate::remote::Remote,
+    pub dropped_test: Vec<PathBuf>,
+    title: String,
+    /// Modules put away.
+    pub off: Vec<Module>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>) -> Self {
+        let state = cc.wgpu_render_state.clone().expect("wgpu");
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        crate::widgets::style(&cc.egui_ctx);
+        let (tx, check) = channel();
+        let ctx = cc.egui_ctx.clone();
+        std::thread::spawn(move || { let _ = tx.send(kernel::solid::self_check()); ctx.request_repaint(); });
+        Self {
+            ctx: cc.egui_ctx.clone(), gpu: Gpu::new(state.device.clone(), state.queue.clone()), state, editor: Editor::default(), path: None, meshes: HashMap::new(), frame: 0, scan: 0, seen: (0, false),
+            cam: Camera::new(), anim: None, panes: Default::default(), cursor: Vec3::ZERO, window: (4000.0, 1000.0), zoom: [0.0; 3], pan: [Vec2::ZERO; 3], contours: Default::default(),
+            selected: None, grab: None, drag: None, pointer: Vec2::ZERO, wheel_rest: 0.0, ended: None, coasting: false, mods: Modifiers::NONE, tool: Tool::None,
+            open: [Section::Case, Section::Objects, Section::View].into(), active: Section::Case,
+            show: Show { slices: true, planes_3d: [false; 3], landmarks: false, wire: false, table: true, handles: false }, decor: Decor::default(),
+            brush: None, session: None, brush_radius: 25.0, strength: [Brush::Smooth, Brush::Inflate, Brush::Mask].map(Brush::strength), surface_reach: false, resize: None, zone: None,
+            job: None, chosen: channel(), notes: vec![], check, engine: None, isolated: None, ui: Default::default(), waiting: files, remote: Default::default(), dropped_test: vec![], title: String::new(), off: services::system::settings().get("modules_off").list().iter().filter_map(|j| plan::json::Data::load(j).ok()).collect(),
+        }
+    }
+
+    pub fn case(&self) -> &Case { &self.editor.case }
+    pub fn redraw(&mut self) { self.panes.iter_mut().for_each(|p| p.dirty = true); self.ctx.request_repaint(); }
+    pub fn object(&self) -> Option<&Object> { self.case().at(self.selected) }
+    pub fn go(&mut self, to: Camera) { self.anim = Some((self.cam, to, Instant::now())); self.ctx.request_repaint(); }
+
+    pub fn say(&mut self, text: impl Into<String>) { self.note(text.into(), false); }
+    pub fn warn(&mut self, text: impl Into<String>) { self.note(text.into(), true); }
+    fn note(&mut self, text: String, bad: bool) {
+        if text.is_empty() { return; }
+        self.notes.retain(|n| n.text != text);
+        self.notes.push(Note { text, bad, at: Instant::now() });
+        self.ctx.request_repaint_after(std::time::Duration::from_secs(8));
+    }
+
+    // --- Changing the case
+
+    /// A short change, done at once.
+    pub fn now<T>(&mut self, label: &str, change: impl FnOnce(&mut Case) -> Result<T, String>) -> Option<T> {
+        if self.job.is_some() { self.warn("Un calcul est en cours : attendez, ou arrêtez-le"); return None; }
+        self.end_sculpt();
+        match self.editor.edit(label, change) { Ok(t) => { self.redraw(); Some(t) } Err(e) => { self.warn(e); None } }
+    }
+    /// The same, and say what it answers.
+    pub fn tell(&mut self, label: &str, change: impl FnOnce(&mut Case) -> Result<String, String>) -> bool {
+        let said = self.now(label, change);
+        let done = said.is_some();
+        if let Some(t) = said { self.say(t); }
+        done
+    }
+
+    /// A slider or a drag: many changes, one step.
+    pub fn slide(&mut self, label: &str, change: impl FnOnce(&mut Case)) {
+        if self.job.is_some() { return; }
+        self.end_sculpt();
+        self.editor.drag(label, change);
+        self.redraw();
+    }
+
+    /// A calculation of its own, on a copy of the case, in the background.
+    pub fn run(&mut self, label: &str, action: Action) { self.launch(label, action, After::Commit); }
+
+    fn launch(&mut self, label: &str, action: Action, after: After) {
+        if self.job.is_some() { self.warn("Un calcul est en cours : attendez, ou arrêtez-le"); return; }
+        self.end_sculpt();
+        self.editor.release();
+        let (tx, rx) = channel();
+        let progress = Arc::new(Progress::default());
+        let (p, ctx, mut case) = (progress.clone(), self.ctx.clone(), self.case().clone());
+        let known: BTreeSet<u64> = case.objects.iter().map(|o| o.mesh.uid).collect();
+        std::thread::spawn(move || {
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let said = action(&mut case, &p)?;
+                p.check()?;
+                // Ready for the view and the mouse before the window gets them.
+                for o in case.objects.iter().filter(|o| !known.contains(&o.mesh.uid)) { o.mesh.normals(); if !o.mesh.is_empty() { o.mesh.bvh(); } }
+                Ok((case, said))
+            })).unwrap_or_else(|_| Err("Erreur inattendue dans le calcul : rien n'a changé".into()));
+            let _ = tx.send(out);
+            ctx.request_repaint();
+        });
+        self.job = Some(Job { label: label.into(), progress, rx, started: Instant::now(), after });
+    }
+
+    fn poll(&mut self) {
+        let Some(j) = &self.job else { return };
+        match j.rx.try_recv() {
+            Ok(out) => {
+                let j = self.job.take().unwrap();
+                match (out, j.after) {
+                    (Ok((case, said)), After::Commit) => {
+                        let first = self.case().objects.is_empty() && self.case().scan.is_none();
+                        let before: BTreeSet<Id> = self.case().objects.iter().map(|o| o.id).collect();
+                        self.editor.commit(&j.label, case);
+                        // What was just made is what one works on next.
+                        if let Some(o) = self.case().objects.iter().rev().find(|o| !before.contains(&o.id) && !o.locked && o.visible) { self.selected = Some(o.id); }
+                        self.say(said);
+                        if first { self.settle(); }
+                    }
+                    (Ok((case, said)), After::Opened(path)) => { self.editor = Editor::new(case); self.path = Some(path); self.selected = None; self.session = None; self.tool = Tool::None; self.brush = None; self.say(said); self.settle(); }
+                    (Ok((_, said)), After::Saved(path, version)) => { self.path = Some(path); self.editor.saved = version; self.say(said); }
+                    (Err(e), _) => self.warn(e),
+                }
+                self.redraw();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.ctx.request_repaint_after(std::time::Duration::from_millis(60)),
+            Err(_) => { self.job = None; }
+        }
+    }
+
+    /// First look at a case: everything in the view, slices on its centre.
+    pub fn settle(&mut self) {
+        let b = self.bounds();
+        self.cursor = self.case().scan.as_ref().map_or(b.0, |v| v.clamped(b.0));
+        if let Some(v) = &self.case().scan { self.window = v.auto_window(); }
+        (self.zoom, self.pan) = ([0.0; 3], [Vec2::ZERO; 3]);
+        self.cam = Camera::new().framed(b, self.view_size());
+        self.anim = None;
+    }
+
+    pub fn undo(&mut self, forward: bool) {
+        if self.job.is_some() { return; }
+        if let Some(s) = &mut self.session {
+            let (from, to) = if forward { (&mut s.redo, &mut s.undo) } else { (&mut s.undo, &mut s.redo) };
+            if let Some(step) = from.pop() { to.push(s.sculpt.swap(&step)); s.epoch += 1; self.redraw(); return; }
+            if forward { return; }
+            self.stop_brush();
+        }
+        let said = if forward { self.editor.redo().map(|l| format!("Refait : {l}")) } else { self.editor.undo().map(|l| format!("Annulé : {l}")) };
+        if let Some(t) = said { self.notes.clear(); self.say(t); }
+        if self.case().at(self.selected).is_none() { self.selected = None; }
+        self.redraw();
+    }
+
+    // --- Files
+
+    /// The computer's own window, without freezing ours.
+    pub fn choose(&mut self, title: &str, ask: services::system::Ask, kinds: &'static [&'static str], then: impl FnOnce(&mut App, Vec<PathBuf>) + Send + 'static) {
+        let (tx, ctx, title) = (self.chosen.0.clone(), self.ctx.clone(), title.to_string());
+        std::thread::spawn(move || {
+            let files = services::system::choose(&title, ask, kinds);
+            if !files.is_empty() { let _ = tx.send((Box::new(then), files)); ctx.request_repaint(); }
+        });
+    }
+
+    /// Whatever was dropped or chosen: a saved case opens, the rest is imported.
+    pub fn take_files(&mut self, files: Vec<PathBuf>) {
+        if let Some(f) = files.iter().find(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("omfs"))) { return self.open_case(f.clone()); }
+        self.run("Importer", services::import::everything(files));
+    }
+
+    pub fn open_case(&mut self, path: PathBuf) {
+        if self.editor.dirty() && !self.case().objects.is_empty() { self.ui.ask_open = Some(path); return; }
+        self.open_now(path);
+    }
+    pub fn open_now(&mut self, path: PathBuf) {
+        let from = path.clone();
+        self.launch("Ouvrir", Box::new(move |c, p| { p.say("Lecture du cas"); *c = plan::file::open(&from)?; Ok("Cas ouvert".into()) }), After::Opened(path));
+    }
+
+    pub fn save(&mut self, elsewhere: bool) {
+        if let Some(p) = self.path.clone().filter(|_| !elsewhere) { return self.save_to(p); }
+        let name = if self.case().name.is_empty() { "Cas".to_string() } else { self.case().name.clone() };
+        self.choose("Enregistrer le cas", services::system::Ask::Save(format!("{name}.omfs")), &[], |a, f| { let mut p = f[0].clone(); if p.extension().is_none_or(|e| e != "omfs") { p.set_extension("omfs"); } a.save_to(p); });
+    }
+    pub fn save_to(&mut self, path: PathBuf) {
+        self.end_sculpt();
+        let (to, version) = (path.clone(), self.editor.version);
+        self.launch("Enregistrer", Box::new(move |c, p| { p.say("Écriture du cas"); plan::file::save(c, &to, p)?; Ok("Cas enregistré".into()) }), After::Saved(path, version));
+    }
+
+    // --- Sculpting
+
+    /// Take a brush for the selected object, or put it away.
+    pub fn take_brush(&mut self, b: Brush) {
+        if self.brush == Some(b) { return self.stop_brush(); }
+        let Some(o) = self.object() else { return self.warn("Choisissez d'abord l'objet à sculpter") };
+        if o.role.locked() || o.role == plan::case::Role::Scan { let t = format!("{} vient du patient : il n'est jamais modifié. Faites-en une copie (Mode création)", o.name); return self.warn(t); }
+        if o.locked { let t = format!("{} est verrouillé : ouvrez son cadenas", o.name); return self.warn(t); }
+        self.tool = Tool::None;
+        self.brush = Some(b);
+        if self.session.as_ref().is_none_or(|s| Some(s.id) != self.selected) { self.end_sculpt(); self.start_sculpt(); }
+        self.redraw();
+    }
+
+    fn start_sculpt(&mut self) {
+        let Some(o) = self.object() else { return };
+        let mut sculpt = Sculpt::new(&o.mesh.verts, &o.mesh.tris);
+        if o.zones.0.len() == o.mesh.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| o.zones.0[*i as usize]).collect(); }
+        let gpu = self.gpu.upload_sculpt(&sculpt);
+        self.session = Some(Session { id: o.id, sculpt, gpu, undo: vec![], redo: vec![], epoch: 0 });
+    }
+
+    pub fn stop_brush(&mut self) { self.brush = None; self.resize = None; self.end_sculpt(); self.redraw(); }
+
+    /// The strokes become one step of the case.
+    pub fn end_sculpt(&mut self) {
+        self.zone = None;
+        let Some(s) = self.session.take() else { return };
+        self.brush = None;
+        if s.undo.is_empty() { return; }
+        let Some(o) = self.case().get(s.id) else { return };
+        let mut verts = o.mesh.verts.clone();
+        let mut mask = vec![0.0; verts.len()];
+        for (new, old) in s.sculpt.order.iter().enumerate() { verts[*old as usize] = s.sculpt.pos[new]; mask[*old as usize] = s.sculpt.mask[new]; }
+        let same = verts == o.mesh.verts;
+        let tris = o.mesh.tris.clone();
+        let _ = self.editor.edit("Sculpter", |c| {
+            let o = c.get_mut(s.id).unwrap();
+            if !same { o.mesh = Shape::from(kernel::Mesh::new(verts, tris)); }
+            o.zones = if mask.iter().any(|m| *m > 0.0) { Zones(Arc::new(mask)) } else { Zones::default() };
+            Ok(())
+        });
+    }
+
+    pub fn set_masks(&mut self, f: impl Fn(f32) -> f32) {
+        let Some(s) = &mut self.session else { return };
+        s.sculpt.set_masks(f);
+        let step = s.sculpt.finish();
+        if !step.is_empty() { s.undo.push(step); s.redo.clear(); s.epoch += 1; }
+        self.redraw();
+    }
+
+    pub fn has(&self, s: Section) -> bool { s.module().is_none_or(|m| !self.off.contains(&m)) }
+    pub fn set_module(&mut self, m: Module, on: bool) {
+        self.off.retain(|x| *x != m);
+        if !on { self.off.push(m); }
+        let off = plan::json::Data::save(&self.off);
+        if let Err(e) = services::system::remember("modules_off", off) { self.warn(format!("Réglages non enregistrés : {e}")); }
+        if !self.has(self.active) { self.enter(Section::Objects); }
+        self.redraw();
+    }
+
+    /// The panel in use: helpers of the others leave the view.
+    pub fn enter(&mut self, s: Section) {
+        if self.active == s { return; }
+        self.active = s;
+        if self.grab.is_none() { self.tool = Tool::None; }
+        self.show.handles = false;
+        self.redraw();
+    }
+
+    fn sync_scan(&mut self) {
+        let k = self.case().scan.as_ref().map_or(0, |s| Arc::as_ptr(&s.0) as usize);
+        if k == self.scan { return; }
+        self.scan = k;
+        if let Some(v) = self.case().scan.clone() { self.gpu.set_volume(&v); self.window = v.auto_window(); self.cursor = v.clamped(self.cursor); }
+        self.redraw();
+    }
+}
+
+impl eframe::App for App {
+    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) { self.play(raw); }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.frame += 1;
+        self.poll();
+        while let Ok((then, files)) = self.chosen.1.try_recv() { then(self, files); }
+        if let Ok(wrong) = self.check.try_recv() { if !wrong.is_empty() { self.warn("Le moteur de coupe se trompe sur cet ordinateur : les coupes sont bloquées"); } self.engine = Some(wrong); }
+        if !self.waiting.is_empty() && self.job.is_none() { let f = std::mem::take(&mut self.waiting); self.take_files(f); }
+        let mut dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().into()).collect());
+        dropped.append(&mut self.dropped_test);
+        if !dropped.is_empty() { self.take_files(dropped); }
+        self.sync_scan();
+        self.answer_calls();
+        self.events(&ctx);
+        if let Some((a, b, t)) = self.anim {
+            let k = t.elapsed().as_secs_f32() / 0.2; // Blender's smooth view
+            self.cam = Camera::mix(&a, &b, k);
+            if k >= 1.0 { self.anim = None; }
+            self.panes[3].dirty = true;
+            ctx.request_repaint();
+        }
+        crate::panels::all(self, ui);
+        if self.seen != (self.editor.version, self.job.is_some()) { self.seen = (self.editor.version, self.job.is_some()); self.redraw(); }
+        self.central(ui);
+        // Surfaces nobody has looked at for a while leave the graphics card.
+        let f = self.frame;
+        if f % 600 == 0 { self.meshes.retain(|_, m| m.1 + 600 > f); }
+        let title = format!("{}{} — OMFS Planner", self.path.as_ref().and_then(|p| p.file_stem()).map_or("Nouveau cas".into(), |s| s.to_string_lossy().into_owned()), if self.editor.dirty() { " •" } else { "" });
+        if title != self.title { ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone())); self.title = title; }
+    }
+}

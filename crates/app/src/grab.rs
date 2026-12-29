@@ -1,0 +1,159 @@
+//! Moving an object: handles, or G / R with X Y Z, typed numbers, Shift (precise), Ctrl (steps).
+use crate::camera::Camera;
+use kernel::glam::{DAffine3, Quat, Vec2, Vec3};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Grabbed { Object(u32) }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind { Move(Option<Vec3>), Turn(Option<Vec3>) }
+
+pub struct Grab {
+    /// Who follows the hand.
+    pub what: Grabbed,
+    pub start: DAffine3,
+    pub pivot: Vec3,
+    pub kind: Kind,
+    pub typed: String,
+    /// Started from the keyboard: a click ends it (a handle ends when the button is released).
+    pub modal: bool,
+    from: Vec2,
+    at: Vec2, // where the mouse would be without the Shift slowdown
+    last: Vec2,
+    angle: f32,
+}
+
+fn on_axis(cam: &Camera, size: Vec2, p: Vec2, pivot: Vec3, axis: Vec3) -> f32 {
+    let (o, d) = cam.ray(p, size);
+    let (b, w) = (axis.dot(d), o - pivot);
+    let k = 1.0 - b * b;
+    if k < 4e-3 { return 0.0; } // axis seen end-on: no reading possible
+    (axis.dot(w) - b * d.dot(w)) / k
+}
+
+fn on_facing_plane(cam: &Camera, size: Vec2, p: Vec2, pivot: Vec3) -> Vec3 {
+    let (o, d) = cam.ray(p, size);
+    o + d * ((pivot - o).dot(cam.back()) / d.dot(cam.back()))
+}
+
+impl Grab {
+    pub fn new(what: Grabbed, start: DAffine3, pivot: Vec3, kind: Kind, modal: bool, p: Vec2) -> Self {
+        Self { what, start, pivot, kind, typed: String::new(), modal, from: p, at: p, last: p, angle: 0.0 }
+    }
+
+    /// Another axis or gesture: start again from the original pose, at the present mouse position.
+    pub fn restart(&mut self, kind: Kind) {
+        let kind = if self.kind == kind { match kind { Kind::Move(_) => Kind::Move(None), Kind::Turn(_) => Kind::Turn(None) } } else { kind };
+        (self.kind, self.from, self.at, self.angle) = (kind, self.last, self.last, 0.0);
+        self.typed.clear();
+    }
+
+    pub fn drag(&mut self, cam: &Camera, size: Vec2, p: Vec2, precise: bool) {
+        let k = if precise { 0.1 } else { 1.0 };
+        self.at += (p - self.last) * k;
+        if let (Kind::Turn(axis), Some(c)) = (self.kind, cam.project(self.pivot, size)) {
+            let axis = axis.unwrap_or(cam.back());
+            let facing = axis.dot(cam.back());
+            if facing.abs() > 0.2 {
+                let (a, b) = (self.last - c, p - c);
+                if a.length() > 2.0 && b.length() > 2.0 { self.angle += a.perp_dot(b).atan2(a.dot(b)) * -facing.signum() * k; }
+            } else {
+                // Ring seen edge-on: follow the mouse along the visible edge.
+                let v = cam.view().transform_vector3(axis);
+                let along = Vec2::new(-v.y, -v.x).normalize_or_zero();
+                self.angle += (p - self.last).dot(along) / 90.0 * k;
+            }
+        }
+        self.last = p;
+    }
+
+    pub fn number(&self) -> Option<f32> { self.typed.replace(',', ".").parse().ok() }
+
+    /// (rotation, translation) from the starting pose.
+    pub fn movement(&self, cam: &Camera, size: Vec2, steps: bool) -> (Quat, Vec3) {
+        let snap = |v: f32, s: f32| if steps { (v / s).round() * s } else { v };
+        match self.kind {
+            Kind::Move(Some(a)) => {
+                let d = self.number().unwrap_or_else(|| snap(on_axis(cam, size, self.at, self.pivot, a) - on_axis(cam, size, self.from, self.pivot, a), 1.0));
+                (Quat::IDENTITY, a * d)
+            }
+            Kind::Move(None) => {
+                let d = on_facing_plane(cam, size, self.at, self.pivot) - on_facing_plane(cam, size, self.from, self.pivot);
+                let d = match self.number() { Some(n) => Vec3::X * n, None => Vec3::new(snap(d.x, 1.0), snap(d.y, 1.0), snap(d.z, 1.0)) };
+                (Quat::IDENTITY, d)
+            }
+            Kind::Turn(a) => {
+                let degrees = self.number().unwrap_or_else(|| snap(self.angle.to_degrees(), 5.0));
+                (Quat::from_axis_angle(a.unwrap_or(cam.back()), degrees.to_radians()), Vec3::ZERO)
+            }
+        }
+    }
+}
+
+/// Clinical words for a displacement (LPS mm).
+pub fn words(d: Vec3) -> String {
+    let w = |v: f32, plus, minus| if v.abs() < 0.05 { None } else { Some(format!("{:.1} mm {}", v.abs(), if v > 0.0 { plus } else { minus })) };
+    let all: Vec<_> = [w(-d.y, "avant", "arrière"), w(d.z, "haut", "bas"), w(d.x, "gauche", "droite")].into_iter().flatten().collect();
+    if all.is_empty() { "0 mm".into() } else { all.join(", ").replace('.', ",") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SIZE: Vec2 = Vec2::new(1400.0, 900.0);
+
+    fn setup(ortho: bool) -> (Camera, Vec3) {
+        let pivot = Vec3::new(95.0, 70.0, 60.0);
+        let cam = Camera { ortho, center: Vec3::new(90.0, 80.0, 75.0), ..Camera::new() }.orbit(SIZE / 2.0, Vec2::new(820.0, 380.0), SIZE);
+        (cam, pivot)
+    }
+
+    #[test]
+    fn the_object_stays_under_the_mouse() {
+        for ortho in [true, false] {
+            let (cam, pivot) = setup(ortho);
+            let from = cam.project(pivot, SIZE).unwrap();
+            for (kind, goal) in [(Kind::Move(None), None), (Kind::Move(Some(Vec3::Z)), Some(pivot + Vec3::Z * 12.0)), (Kind::Move(Some(Vec3::X)), Some(pivot - Vec3::X * 7.0))] {
+                let to = goal.map_or(from + Vec2::new(60.0, -35.0), |g| cam.project(g, SIZE).unwrap());
+                let mut g = Grab::new(Grabbed::Object(0), DAffine3::IDENTITY, pivot, kind, true, from);
+                g.drag(&cam, SIZE, (from + to) / 2.0, false);
+                g.drag(&cam, SIZE, to, false);
+                let t = g.movement(&cam, SIZE, false).1;
+                assert!((cam.project(pivot + t, SIZE).unwrap() - to).length() < 0.1, "{kind:?} {ortho}");
+                if let Some(goal) = goal { assert!((pivot + t - goal).length() < 0.02); }
+            }
+        }
+    }
+
+    #[test]
+    fn turning_follows_the_mouse() {
+        let (cam, pivot) = setup(false);
+        let c = cam.project(pivot, SIZE).unwrap();
+        for axis in [None, Some(cam.back()), Some(-cam.back())] {
+            let mut g = Grab::new(Grabbed::Object(0), DAffine3::IDENTITY, pivot, Kind::Turn(axis), true, c + Vec2::X * 100.0);
+            for k in 1..=90 { let a = (k as f32).to_radians(); g.drag(&cam, SIZE, c + Vec2::new(a.cos(), -a.sin()) * 100.0, false); }
+            let right = cam.rot * Vec3::X;
+            let up = cam.rot * Vec3::Y;
+            assert!((g.movement(&cam, SIZE, false).0 * right - up).length() < 1e-3, "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn typed_steps_and_precise() {
+        let (cam, pivot) = setup(true);
+        let from = cam.project(pivot, SIZE).unwrap();
+        let mut g = Grab::new(Grabbed::Object(0), DAffine3::IDENTITY, pivot, Kind::Move(Some(Vec3::Z)), true, from);
+        g.drag(&cam, SIZE, cam.project(pivot + Vec3::Z * 7.3, SIZE).unwrap(), false);
+        assert_eq!(g.movement(&cam, SIZE, true).1, Vec3::Z * 7.0);
+        g.typed = "-2,5".into();
+        assert_eq!(g.movement(&cam, SIZE, false).1, Vec3::Z * -2.5);
+        g.restart(Kind::Move(Some(Vec3::X)));
+        g.drag(&cam, SIZE, g.last + (cam.project(pivot + Vec3::X * 10.0, SIZE).unwrap() - from), true);
+        assert!((g.movement(&cam, SIZE, false).1 - Vec3::X).length() < 0.02);
+    }
+
+    #[test]
+    fn clinical_words() {
+        assert_eq!(words(Vec3::new(3.0, -6.0, -2.0)), "6,0 mm avant, 2,0 mm bas, 3,0 mm gauche");
+    }
+}

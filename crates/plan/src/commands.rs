@@ -1,0 +1,169 @@
+//! Every action by name, for an assistant or a script: the same functions as the buttons of the window.
+use crate::case::{Action, Case, Id, Landmark, Measure, Object, Role};
+use crate::json::{Data, Json};
+use crate::ortho::Kind;
+use crate::{analysis, ceph, condyle, frame, genio, landmarks, movement, ortho};
+use kernel::Progress;
+use kernel::glam::DVec3;
+
+pub struct Command { pub name: &'static str, pub label: &'static str, pub args: &'static str, pub run: fn(&mut Case, &Progress, &Args) -> Result<String, String> }
+
+pub struct Args(pub Json);
+impl Args {
+    pub fn text(&self, k: &str) -> Result<&str, String> { self.0.get(k).text().ok_or_else(|| format!("« {k} » : texte attendu")) }
+    pub fn num(&self, k: &str) -> Result<f64, String> { self.0.get(k).num().ok_or_else(|| format!("« {k} » : nombre attendu")) }
+    pub fn flag(&self, k: &str) -> bool { *self.0.get(k) == Json::Bool(true) }
+    pub fn get<T: Data>(&self, k: &str) -> Result<T, String> { T::load(self.0.get(k)).map_err(|e| format!("« {k} » : {e}")) }
+    pub fn point(&self, k: &str) -> Result<DVec3, String> { self.get(k) }
+    /// An object, by name or number.
+    pub fn object(&self, c: &Case, k: &str) -> Result<Id, String> {
+        let j = self.0.get(k);
+        j.num().and_then(|n| c.get(n as Id)).or_else(|| c.named(j.text()?)).map(|o| o.id).ok_or_else(|| format!("« {k} » : objet introuvable ({})", j.write()))
+    }
+}
+
+fn kind(a: &Args) -> Result<Kind, String> { a.get("kind") }
+fn segment(c: &Case, a: &Args) -> Result<Id, String> {
+    let id = a.object(c, "object")?;
+    if c.get(id).unwrap().movement.is_none() { return Err("Cet objet n'est pas un segment".into()); }
+    Ok(id)
+}
+
+macro_rules! commands { ($($n:literal $l:literal $h:literal $f:expr;)*) => { &[$(Command { name: $n, label: $l, args: $h, run: $f }),*] } }
+
+pub static ALL: &[Command] = commands! {
+    "set" "Régler" "path (ex. genio.below), value" |c, _, a| set(c, a.text("path")?, a.0.get("value").clone());
+    "object_set" "Modifier un objet" "object, et au choix : name, role, visible, locked, color" |c, _, a| {
+        let id = a.object(c, "object")?;
+        if let Some(n) = a.0.get("name").text() { let n = c.free_name(n); c.get_mut(id).unwrap().name = n; }
+        if a.0.get("role") != &Json::Null { let r: Role = a.get("role")?; let o = c.get_mut(id).unwrap(); (o.role, o.color, o.locked) = (r, r.color(), r.locked()); }
+        let o = c.get_mut(id).unwrap();
+        if let Json::Bool(b) = a.0.get("visible") { o.visible = *b; }
+        if let Json::Bool(b) = a.0.get("locked") { o.locked = *b; }
+        if a.0.get("color") != &Json::Null { o.color = a.get("color")?; }
+        Ok(String::new())
+    };
+    "show_only" "Ne montrer que" "objects (noms ou numéros)" |c, _, a| {
+        let ids: Vec<Id> = a.0.get("objects").list().iter().filter_map(|j| Args(Json::obj([("o", j.clone())])).object(c, "o").ok()).collect();
+        for o in &mut c.objects { o.visible = ids.contains(&o.id); }
+        Ok(String::new())
+    };
+    "object_delete" "Supprimer" "object" |c, _, a| { let id = a.object(c, "object")?; if c.get(id).unwrap().locked { return Err("Objet verrouillé".into()); } c.remove(id); Ok("Supprimé".into()) };
+    "object_move" "Déplacer un objet" "object, by [x,y,z] en mm (repère du patient)" |c, _, a| {
+        let id = a.object(c, "object")?;
+        let by = a.point("by")?;
+        let o = c.get_mut(id).unwrap();
+        if o.locked || o.movement.is_some() { return Err("Objet verrouillé ou segment : utilisez « movement »".into()); }
+        o.pose.translation += by;
+        Ok(String::new())
+    };
+    "landmark" "Placer un repère" "id, at [x,y,z], on (objet, facultatif)" |c, _, a| { let on = a.object(c, "on").ok(); let id = a.text("id")?; landmarks::kind(id).ok_or("Repère inconnu")?; landmarks::place(c, id, a.point("at")?, on)?; Ok(format!("{} placé", landmarks::name(id))) };
+    "landmark_delete" "Effacer un repère" "id" |c, _, a| { c.landmarks.remove(a.text("id")?); Ok(String::new()) };
+    "frame" "Construire le référentiel" "" |c, _, _| frame::build(c);
+    "measure" "Mesurer" "a [x,y,z], b [x,y,z]" |c, _, a| { let m = Measure { a: a.point("a")?, b: a.point("b")? }; let d = m.a.distance(m.b); c.measures.push(m); Ok(format!("{d:.2} mm")) };
+    "measures_delete" "Effacer les mesures" "" |c, _, _| { c.measures.clear(); Ok(String::new()) };
+    "genio_plan" "Placer le trait de génioplastie" "" |c, _, _| genio::plan(c);
+    "genio_cut" "Couper le menton" "" |c, p, _| genio::apply(c, p);
+    "movement" "Déplacer un segment" "object, shift [gauche,avant,haut] mm, turn [pitch,roll,yaw] °" |c, _, a| {
+        let id = segment(c, a)?;
+        let m = c.get_mut(id).unwrap().movement.as_mut().unwrap();
+        if m.locked { return Err("Mouvement verrouillé".into()); }
+        if a.0.get("shift") != &Json::Null { m.shift = a.get("shift")?; }
+        if a.0.get("turn") != &Json::Null { m.turn = a.get("turn")?; }
+        movement::apply(c, id);
+        Ok(String::new())
+    };
+    "movement_lock" "Verrouiller un mouvement" "object, locked" |c, _, a| { let id = segment(c, a)?; c.get_mut(id).unwrap().movement.as_mut().unwrap().locked = a.flag("locked"); Ok(String::new()) };
+    "movement_pivot" "Changer le pivot" "object, pivot" |c, _, a| { let id = segment(c, a)?; movement::set_pivot(c, id, a.text("pivot")?)?; Ok(String::new()) };
+    "movement_axes" "Axes du mouvement" "object, on_cut" |c, _, a| { let id = segment(c, a)?; movement::set_axes(c, id, a.flag("on_cut")); Ok(String::new()) };
+    "movement_reset" "Retour préop" "object" |c, _, a| { let id = segment(c, a)?; movement::back_to_preop(c, id); Ok(String::new()) };
+    "follow" "Attacher à un segment" "object (segment), who" |c, _, a| { let (id, who) = (segment(c, a)?, a.object(c, "who")?); movement::follow(c, id, who)?; Ok(String::new()) };
+    "unfollow" "Détacher d'un segment" "object (segment), who" |c, _, a| { let (id, who) = (segment(c, a)?, a.object(c, "who")?); movement::unfollow(c, id, who); Ok(String::new()) };
+    "cut_begin" "Commencer un trait" "kind (Lefort, BssoR, BssoL), view [x,y,z] (direction du regard)" |c, _, a| { ortho::begin(c, kind(a)?, a.point("view")?)?; Ok(String::new()) };
+    "cut_point" "Point d'un trait" "kind, at, view" |c, _, a| { ortho::click(c, kind(a)?, a.point("at")?, a.point("view")?)?; Ok(String::new()) };
+    "cut_stop" "Stop postérieur du Le Fort" "side (0 droite, 1 gauche), at" |c, _, a| { let (s, at) = (a.num("side")? as usize, a.point("at")?); let l = c.ortho.cuts.iter_mut().find(|c| c.kind == Kind::Lefort).ok_or("Tracez d'abord le Le Fort")?; *l.stops.get_mut(s).ok_or("side : 0 ou 1")? = Some(at); Ok(String::new()) };
+    "separate" "Séparer les segments" "upper (vrai : maxillaire)" |c, p, a| ortho::separate(c, a.flag("upper"), p);
+    "rejoin" "Recoller les segments" "object (os d'origine)" |c, _, a| { let id = a.object(c, "object")?; ortho::rejoin(c, id); Ok(String::new()) };
+    "occlusion_block" "Mandibule en occlusion" "on" |c, _, a| condyle::put_in_occlusion(c, a.flag("on"));
+    "hinge_axis" "Axe des condyles" "" |c, _, _| condyle::take_axis(c);
+    "opening" "Ouverture" "angle °" |c, _, a| { condyle::set_opening(c, a.num("angle")?); Ok(String::new()) };
+    "intersection" "Volume commun" "a, b" |c, p, a| { let (x, y) = (a.object(c, "a")?, a.object(c, "b")?); analysis::intersection(c, x, y, p) };
+};
+
+pub fn find(name: &str) -> Option<&'static Command> { ALL.iter().find(|c| c.name == name) }
+
+/// The command ready to run like any other action, with its French label.
+pub fn action(name: &str, args: Json) -> Result<(&'static str, Action), String> {
+    let c = find(name).ok_or_else(|| format!("Commande inconnue : {name}"))?;
+    Ok((c.label, Box::new(move |case, p| (c.run)(case, p, &Args(args)))))
+}
+
+/// Settings of the plan, by path.
+fn set(c: &mut Case, path: &str, value: Json) -> Result<String, String> {
+    fn put(j: &mut Json, path: &[&str], value: Json) -> Result<(), String> {
+        let Some((k, rest)) = path.split_first() else { *j = value; return Ok(()) };
+        let next = match j {
+            Json::Obj(l) => l.iter_mut().find(|(n, _)| n == k).map(|x| &mut x.1),
+            Json::Arr(l) => k.parse::<usize>().ok().and_then(|i| l.get_mut(i)),
+            _ => None,
+        };
+        put(next.ok_or_else(|| format!("Réglage inconnu : {k}"))?, rest, value)
+    }
+    let parts: Vec<&str> = path.split('.').collect();
+    let (head, rest) = parts.split_first().ok_or("path vide")?;
+    macro_rules! part { ($($f:ident),*) => { match *head { $(stringify!($f) => { let mut j = c.$f.save(); put(&mut j, rest, value)?; c.$f = Data::load(&j)?; })* _ => return Err(format!("Partie inconnue : {head}")) } } }
+    part!(genio, ortho, occlusion, splint, guide, model, name);
+    Ok(String::new())
+}
+
+fn marked(o: &Object) -> Json {
+    let m = &o.mesh;
+    let mut l = vec![("id", o.id.save()), ("name", o.name.save()), ("role", o.role.save()), ("visible", o.visible.save()), ("locked", o.locked.save()), ("triangles", m.tris.len().save()), ("center", o.center().save()), ("size", (m.max - m.min).save())];
+    if !o.made_by.is_empty() { l.push(("made_by", o.made_by.save())); }
+    if o.pose != Default::default() { l.push(("pose", o.pose.save())); }
+    if let Some(m) = &o.movement { l.push(("movement", m.save())); }
+    if o.note != Json::Null { l.push(("note", o.note.clone())); }
+    Json::Obj(l.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+/// The case in words and numbers: never its surfaces nor its images.
+pub fn state(c: &Case) -> Json {
+    let angles = if c.frame.is_some() { Json::Arr(ceph::angles(c).iter().map(|r| Json::obj([("label", Json::str(r.label)), ("before", r.before.save()), ("after", r.after.save())])).collect()) } else { Json::Null };
+    let mut l = vec![
+        ("objects", Json::Arr(c.objects.iter().map(marked).collect())),
+        ("scan", c.scan.as_ref().map_or(Json::Null, |s| Json::obj([("size", s.size.save())]))),
+        ("landmarks", Json::Obj(c.landmarks.iter().map(|(k, l): (&String, &Landmark)| (k.clone(), l.save())).collect())),
+        ("frame", c.frame.save()), ("measures", c.measures.save()), ("genio", c.genio.save()), ("ortho", c.ortho.save()), ("occlusion", c.occlusion.save()), ("splint", c.splint.save()), ("guide", c.guide.save()), ("model", c.model.save()), ("cephalometry", angles),
+    ];
+    if c.genio.planned { l.push(("genio_safety", Json::Arr(genio::safety(c).into_iter().map(|(n, d, m)| Json::obj([("what", n.save()), ("mm", d.save()), ("margin", m.save())])).collect()))); }
+    Json::Obj(l.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Editor;
+
+    fn run(e: &mut Editor, name: &str, args: &str) -> Result<String, String> {
+        let (label, act) = action(name, Json::parse(args).unwrap())?;
+        e.edit(label, |c| act(c, &Default::default()))
+    }
+
+    #[test]
+    fn a_genioplasty_by_name_only() {
+        let mut e = Editor::new(genio::tests::chin_case());
+        run(&mut e, "genio_plan", "{}").unwrap();
+        run(&mut e, "set", r#"{"path":"genio.below","value":6}"#).unwrap();
+        assert!(run(&mut e, "set", r#"{"path":"genio.nothing","value":6}"#).is_err());
+        run(&mut e, "genio_cut", "{}").unwrap();
+        run(&mut e, "movement", r#"{"object":"Mandibule segment","shift":[0,4,1]}"#).unwrap();
+        let s = state(&e.case);
+        assert_eq!(s.get("genio").get("below").num(), Some(6.0));
+        assert_eq!(s.get("objects").list()[1].get("movement").get("shift").list()[1].num(), Some(4.0));
+        assert!(run(&mut e, "movement", r#"{"object":"Mandibule"}"#).unwrap_err().contains("segment"));
+        assert_eq!(e.undo().as_deref(), Some("Déplacer un segment"));
+        let mut names: Vec<_> = ALL.iter().map(|c| c.name).collect();
+        names.sort(); names.dedup();
+        assert_eq!(names.len(), ALL.len());
+    }
+}
