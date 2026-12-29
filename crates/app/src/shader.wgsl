@@ -8,7 +8,7 @@ struct Globals {
     // Section: what is beyond either plane is not drawn (normal, distance).
     clip0: vec4<f32>, clip1: vec4<f32>,
 };
-struct Object { model: mat4x4<f32>, color: vec4<f32>, ball: vec4<f32>, tint: vec4<f32>, mode: vec4<f32> };
+struct Object { model: mat4x4<f32>, color: vec4<f32>, ball: vec4<f32>, tint: vec4<f32>, mode: vec4<f32>, paint: vec4<f32> };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var volume: texture_3d<i32>;
 @group(1) @binding(0) var<uniform> o: Object;
@@ -51,7 +51,8 @@ fn mesh_out(p: vec3<f32>, n: vec4<f32>) -> MeshOut {
     let rim = max(dot(n, normalize(vec3(0.1, -0.8, 0.3))), 0.0);
     let spec = pow(max(dot(n, normalize(vec3(-0.18, 0.30, 0.95))), 0.0), 40.0);
     var c = o.color.rgb * (0.16 + 0.66 * key + 0.24 * fill + 0.10 * rim) + 0.10 * spec;
-    c *= 1.0 - 0.6 * in.mask; // masked = dark, like Blender
+    // Protected from the brushes = dark, like Blender; a painted zone = its own colour.
+    c = select(c * (1.0 - 0.6 * in.mask), mix(c, o.paint.rgb * (0.25 + 0.75 * key), 0.8 * in.mask), o.paint.a > 0.0);
     if (o.mode.w > 0.0) { c = o.color.rgb; } // flat: planes, caps
     else if (!front) { c *= 0.6; }
     if (o.mode.z > 0.0) {

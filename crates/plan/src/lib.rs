@@ -6,6 +6,7 @@ pub mod commands;
 pub mod condyle;
 pub mod file;
 pub mod frame;
+pub mod fusion;
 pub mod genio;
 pub mod guide;
 pub mod json;
@@ -16,6 +17,7 @@ pub mod occlusion;
 pub mod ortho;
 #[allow(clippy::approx_constant)]
 pub mod params;
+pub mod registration;
 pub mod section;
 pub mod splint;
 

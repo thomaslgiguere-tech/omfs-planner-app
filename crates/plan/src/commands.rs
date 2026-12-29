@@ -2,7 +2,7 @@
 use crate::case::{Action, Case, Id, Landmark, Measure, Object, Role};
 use crate::json::{Data, Json};
 use crate::ortho::Kind;
-use crate::{analysis, ceph, condyle, frame, genio, landmarks, movement, ortho};
+use crate::{analysis, ceph, condyle, frame, genio, landmarks, movement, ortho, registration};
 use kernel::Progress;
 use kernel::glam::DVec3;
 
@@ -62,6 +62,14 @@ pub static ALL: &[Command] = commands! {
     "frame" "Construire le référentiel" "" |c, _, _| frame::build(c);
     "measure" "Mesurer" "a [x,y,z], b [x,y,z]" |c, _, a| { let m = Measure { a: a.point("a")?, b: a.point("b")? }; let d = m.a.distance(m.b); c.measures.push(m); Ok(format!("{d:.2} mm")) };
     "measures_delete" "Effacer les mesures" "" |c, _, _| { c.measures.clear(); Ok(String::new()) };
+    "pair" "Paire de points" "object (empreinte), scan [x,y,z], teeth [x,y,z] : le même point sur l'empreinte et sur les dents du CBCT" |c, _, a| { let id = a.object(c, "object")?; if !registration::starts(c, id) { return Err("Une paire est commencée".into()); } registration::click(c, id, a.point("scan")?)?; registration::click(c, id, a.point("teeth")?)?; Ok(String::new()) };
+    "pairs_clear" "Effacer les paires" "object" |c, _, a| { let id = a.object(c, "object")?; registration::of_mut(c, id).pairs.clear(); Ok(String::new()) };
+    "register_points" "Superposer par points" "object" |c, _, a| { let id = a.object(c, "object")?; registration::align(c, id) };
+    "register_crowns" "Proposer les couronnes" "object" |c, _, a| { let id = a.object(c, "object")?; registration::suggest(c, id) };
+    "register_refine" "Affiner la superposition" "object" |c, p, a| { let id = a.object(c, "object")?; registration::refine(c, id, p) };
+    "register_freeze" "Canner la position dentaire" "object, on" |c, _, a| { let id = a.object(c, "object")?; if a.flag("on") { registration::freeze(c, id) } else { registration::unfreeze(c, id); Ok(String::new()) } };
+    "crowns_fuse" "Couronnes de l'empreinte sur les dents" "object (empreinte)" |c, p, a| { let id = a.object(c, "object")?; registration::fuse(c, id, p) };
+    "crowns_restore" "Dents du CBCT d'origine" "object (dents)" |c, _, a| { let id = a.object(c, "object")?; registration::restore(c, id)?; Ok(String::new()) };
     "genio_plan" "Placer le trait de génioplastie" "" |c, _, _| genio::plan(c);
     "genio_cut" "Couper le menton" "" |c, p, _| genio::apply(c, p);
     "movement" "Déplacer un segment" "object, shift [gauche,avant,haut] mm, turn [pitch,roll,yaw] °" |c, _, a| {
@@ -118,7 +126,7 @@ fn set(c: &mut Case, path: &str, value: Json) -> Result<String, String> {
 
 fn marked(o: &Object) -> Json {
     let m = &o.mesh;
-    let mut l = vec![("id", o.id.save()), ("name", o.name.save()), ("role", o.role.save()), ("visible", o.visible.save()), ("locked", o.locked.save()), ("triangles", m.tris.len().save()), ("center", o.center().save()), ("size", (m.max - m.min).save())];
+    let mut l = vec![("id", o.id.save()), ("name", o.name.save()), ("role", o.role.save()), ("visible", o.visible.save()), ("locked", o.locked.save()), ("triangles", m.tris.len().save()), ("pose", o.pose.save()), ("center", o.center().save()), ("size", (m.max - m.min).save())];
     if !o.made_by.is_empty() { l.push(("made_by", o.made_by.save())); }
     if o.pose != Default::default() { l.push(("pose", o.pose.save())); }
     if let Some(m) = &o.movement { l.push(("movement", m.save())); }
@@ -133,7 +141,7 @@ pub fn state(c: &Case) -> Json {
         ("objects", Json::Arr(c.objects.iter().map(marked).collect())),
         ("scan", c.scan.as_ref().map_or(Json::Null, |s| Json::obj([("size", s.size.save())]))),
         ("landmarks", Json::Obj(c.landmarks.iter().map(|(k, l): (&String, &Landmark)| (k.clone(), l.save())).collect())),
-        ("frame", c.frame.save()), ("measures", c.measures.save()), ("genio", c.genio.save()), ("ortho", c.ortho.save()), ("occlusion", c.occlusion.save()), ("splint", c.splint.save()), ("guide", c.guide.save()), ("model", c.model.save()), ("cephalometry", angles),
+        ("registrations", Json::Arr(c.registrations.iter().map(|r| Json::obj([("scan", r.scan.save()), ("pairs", r.pairs.save()), ("crown_points", registration::count(&r.crowns).save()), ("points_rms", r.points_rms.save()), ("fit", r.fit.save()), ("frozen", r.frozen.save())])).collect())), ("fused", Json::Arr(c.fused.iter().map(|f| Json::obj([("teeth", f.teeth.save()), ("exact", f.exact.save()), ("note", f.note.save()), ("mean", f.mean.save()), ("p95", f.p95.save()), ("max", f.max.save())])).collect())), ("frame", c.frame.save()), ("measures", c.measures.save()), ("genio", c.genio.save()), ("ortho", c.ortho.save()), ("occlusion", c.occlusion.save()), ("splint", c.splint.save()), ("guide", c.guide.save()), ("model", c.model.save()), ("cephalometry", angles),
     ];
     if c.genio.planned { l.push(("genio_safety", Json::Arr(genio::safety(c).into_iter().map(|(n, d, m)| Json::obj([("what", n.save()), ("mm", d.save()), ("margin", m.save())])).collect()))); }
     Json::Obj(l.into_iter().map(|(k, v)| (k.to_string(), v)).collect())

@@ -121,7 +121,7 @@ pub fn to_bytes(case: &Case, p: &Progress) -> Result<Vec<u8>, String> {
     let mut files = vec![("plan.json".to_string(), plan.pretty().into_bytes())];
     let mut done = std::collections::BTreeSet::new();
     for o in &case.objects { if done.insert(o.mesh.0.uid) { files.push((format!("surfaces/{}.bin", o.mesh.0.uid), pack_mesh(&o.mesh))); } }
-    for m in case.occlusion.shapes() { if done.insert(m.0.uid) { files.push((format!("surfaces/{}.bin", m.0.uid), pack_mesh(m))); } }
+    for m in case.occlusion.shapes().into_iter().chain(case.fused.iter().map(|f| &f.original)) { if done.insert(m.0.uid) { files.push((format!("surfaces/{}.bin", m.0.uid), pack_mesh(m))); } }
     if let Some(s) = &case.scan { files.push(("radiographies.bin".into(), pack_scan(s))); }
     p.say("Écriture");
     zip(files, p)

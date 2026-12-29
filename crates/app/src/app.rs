@@ -47,7 +47,17 @@ pub struct Job { pub label: String, pub progress: Arc<Progress>, rx: Receiver<Re
 type Chosen = Box<dyn FnOnce(&mut App, Vec<PathBuf>) + Send>;
 
 /// The object under the brushes: strokes are undone one by one, then the whole becomes one step.
-pub struct Session { pub id: Id, pub sculpt: Sculpt, pub gpu: GpuMesh, pub undo: Vec<Vec<Before>>, pub redo: Vec<Vec<Before>>, pub epoch: u64 }
+/// Or the zone being painted on an object whose shape is never touched.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Paint { Crowns }
+impl Paint {
+    pub fn color(self) -> [f32; 4] { match self { Paint::Crowns => [1.0, 0.45, 0.1, 1.0] } }
+    fn label(self) -> &'static str { match self { Paint::Crowns => "Peindre les couronnes" } }
+    fn get(self, c: &Case, id: Id) -> Zones { match self { Paint::Crowns => plan::registration::of(c, id).crowns } }
+    fn set(self, c: &mut Case, id: Id, z: Zones) { match self { Paint::Crowns => plan::registration::of_mut(c, id).crowns = z } }
+}
+
+pub struct Session { pub id: Id, pub paint: Option<Paint>, pub sculpt: Sculpt, pub gpu: GpuMesh, pub undo: Vec<Vec<Before>>, pub redo: Vec<Vec<Before>>, pub epoch: u64 }
 
 /// Region under the brush.
 #[derive(Clone, Copy)]
@@ -307,8 +317,26 @@ impl App {
         let mut sculpt = Sculpt::new(&o.mesh.verts, &o.mesh.tris);
         if o.zones.0.len() == o.mesh.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| o.zones.0[*i as usize]).collect(); }
         let gpu = self.gpu.upload_sculpt(&sculpt);
-        self.session = Some(Session { id: o.id, sculpt, gpu, undo: vec![], redo: vec![], epoch: 0 });
+        self.session = Some(Session { id: o.id, paint: None, sculpt, gpu, undo: vec![], redo: vec![], epoch: 0 });
     }
+
+    /// Paint a zone on an object, locked or not: its shape stays as it is. The same button again puts the brush away.
+    pub fn paint(&mut self, id: Id, what: Paint) {
+        if self.painting(id, what) { return self.stop_brush(); }
+        self.end_sculpt();
+        if !self.case().get(id).is_some_and(|o| o.visible) { self.now("Montrer", |c| { c.get_mut(id).ok_or("objet introuvable")?.visible = true; Ok(()) }); }
+        let Some(o) = self.case().get(id) else { return };
+        let mut sculpt = Sculpt::new(&o.mesh.verts, &o.mesh.tris);
+        let z = what.get(self.case(), id);
+        if z.0.len() == o.mesh.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| z.0[*i as usize]).collect(); }
+        let gpu = self.gpu.upload_sculpt(&sculpt);
+        self.tool = Tool::None;
+        self.selected = Some(id);
+        self.session = Some(Session { id, paint: Some(what), sculpt, gpu, undo: vec![], redo: vec![], epoch: 0 });
+        self.brush = Some(Brush::Mask);
+        self.redraw();
+    }
+    pub fn painting(&self, id: Id, what: Paint) -> bool { self.session.as_ref().is_some_and(|s| s.id == id && s.paint == Some(what)) && self.brush.is_some() }
 
     pub fn stop_brush(&mut self) { self.brush = None; self.resize = None; self.end_sculpt(); self.redraw(); }
 
@@ -319,6 +347,12 @@ impl App {
         self.brush = None;
         if s.undo.is_empty() { return; }
         let Some(o) = self.case().get(s.id) else { return };
+        if let Some(what) = s.paint {
+            let mut mask = vec![0.0; o.mesh.verts.len()];
+            for (new, old) in s.sculpt.order.iter().enumerate() { mask[*old as usize] = s.sculpt.mask[new]; }
+            let _ = self.editor.edit(what.label(), |c| { what.set(c, s.id, Zones(Arc::new(mask))); Ok(()) });
+            return;
+        }
         let mut verts = o.mesh.verts.clone();
         let mut mask = vec![0.0; verts.len()];
         for (new, old) in s.sculpt.order.iter().enumerate() { verts[*old as usize] = s.sculpt.pos[new]; mask[*old as usize] = s.sculpt.mask[new]; }

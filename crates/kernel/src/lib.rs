@@ -1,6 +1,8 @@
 //! Geometry and numbers: meshes in, meshes and numbers out. Knows neither the window nor the surgical plan.
 //! Units: mm. Axes: patient LPS (+X left, +Y posterior, +Z superior).
+pub mod cloud;
 pub mod crossing;
+pub mod fit;
 pub mod mesh;
 pub mod remquo;
 pub mod repair;

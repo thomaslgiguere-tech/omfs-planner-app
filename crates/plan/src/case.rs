@@ -142,6 +142,8 @@ record! {
         /// Axes of the clinical frame: columns left, posterior, up; origin at nasion.
         pub frame: Option<DAffine3> = None,
         pub measures: Vec<Measure> = vec![],
+        pub registrations: Vec<crate::registration::Registration> = vec![],
+        pub fused: Vec<crate::registration::Fused> = vec![],
         pub genio: crate::genio::Genio = Default::default(),
         pub ortho: crate::ortho::Ortho = Default::default(),
         pub occlusion: crate::occlusion::Occlusion = Default::default(),
@@ -188,6 +190,8 @@ impl Case {
     pub fn remove(&mut self, id: Id) {
         crate::movement::release(self, id);
         self.objects.retain(|o| o.id != id);
+        self.registrations.retain(|r| r.scan != id);
+        self.fused.retain(|f| f.teeth != id);
         for o in &mut self.objects {
             if let Some(m) = &mut o.movement { m.followers.retain(|f| f.0 != id); }
         }

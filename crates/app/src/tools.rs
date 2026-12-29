@@ -3,7 +3,7 @@ use crate::app::App;
 use kernel::glam::{DVec3, Vec2};
 use plan::case::{Case, Id, Measure, Role};
 use plan::ortho::Kind;
-use plan::{landmarks, ortho};
+use plan::{landmarks, ortho, registration};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Hit { pub object: Id, pub at: DVec3, pub normal: DVec3, pub view: DVec3, pub tri: u32 }
@@ -15,10 +15,12 @@ pub enum Tool {
     Measure(Option<DVec3>),
     Cut(Kind),
     Stop(usize),
+    /// Pairs of points of a scan and its CBCT teeth.
+    Pair(Id),
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Spot { Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool) }
+pub enum Spot { Pair(Id, usize, bool), Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool) }
 
 impl Tool {
     pub fn takes_slices(&self) -> bool { matches!(self, Tool::Landmark(_)) }
@@ -33,6 +35,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
         Tool::Landmark(id) if landmarks::under_mandible(id) => app.pick_where(ray, |o| o.role == Role::Teeth).or_else(|| app.pick(p)),
         Tool::Cut(k) => { let id = ortho::bone_for(app.case(), *k)?.id; app.pick_where(ray, |o| o.id == id) }
         Tool::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
+        Tool::Pair(scan) => { let id = if registration::starts(app.case(), *scan) { *scan } else { registration::partners(app.case(), *scan).0? }; app.pick_where(ray, |o| o.id == id) }
         _ => app.pick(p),
     }
 }
@@ -43,6 +46,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
         Spot::Landmark(id) if landmarks::under_mandible(id) => app.pick_where(ray, |o| o.role == Role::Teeth).or_else(|| app.pick(p)),
         Spot::Vertical(k, _) | Spot::Point(k, _) => { let id = ortho::bone_for(app.case(), *k)?.id; app.pick_where(ray, |o| o.id == id) }
         Spot::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
+        Spot::Pair(scan, _, teeth) => { let id = if *teeth { registration::partners(app.case(), *scan).0? } else { *scan }; app.pick_where(ray, |o| o.id == id) }
         _ => app.pick(p),
     }
 }
@@ -54,6 +58,7 @@ pub fn click(app: &mut App, h: Hit) {
         Tool::Measure(None) => app.tool = Tool::Measure(Some(h.at)),
         Tool::Measure(Some(a)) => { app.now("Mesurer", |c| { c.measures.push(Measure { a, b: h.at }); Ok(()) }); app.tool = Tool::Measure(None); }
         Tool::Cut(k) => { app.now("Point de coupe", |c| ortho::click(c, k, h.at, h.view)); }
+        Tool::Pair(scan) => { app.now("Point de superposition", |c| registration::click(c, scan, h.at)); }
         Tool::Stop(side) => {
             app.now("Stop postérieur", |c| { let l = c.ortho.cuts.iter_mut().find(|c| c.kind == Kind::Lefort).ok_or("Tracez d'abord le Le Fort")?; l.stops[side] = Some(h.at); Ok(()) });
             app.tool = if side == 0 && ortho::cut(app.case(), Kind::Lefort).is_some_and(|c| c.stops[1].is_none()) { Tool::Stop(1) } else { Tool::None };
@@ -86,6 +91,7 @@ pub fn back(app: &mut App) {
     match app.tool.clone() {
         Tool::Cut(k) => { app.now("Retirer un point", |c| { ortho::unclick(c, k); Ok(()) }); }
         Tool::Measure(Some(_)) => app.tool = Tool::Measure(None),
+        Tool::Pair(id) => { app.now("Retirer un point", |c| { let r = registration::of_mut(c, id); if let Some(p) = r.pairs.last_mut() { if p.teeth.take().is_none() { r.pairs.pop(); } } Ok(()) }); }
         _ => app.undo(false),
     }
     app.redraw();
@@ -101,6 +107,7 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Cut(k) if k.split() && ortho::cut(c, *k).is_some_and(|c| c.vertical.len() < 2) => format!("{} : cliquez {} sur la corticale vestibulaire   ·   Échap : arrêter", k.label(), if ortho::cut(c, *k).unwrap().vertical.is_empty() { "le haut du trait vertical" } else { "le bas du trait vertical" }),
         Tool::Cut(k) if k.split() => format!("{} : points orange vers l'arrière, jusqu'au cortex lingual   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
         Tool::Cut(k) => format!("{} : cliquez les points de la coupe, de face   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
+        Tool::Pair(id) => { let n = registration::of(c, *id).pairs.len(); if registration::starts(c, *id) { format!("Paire {} : cliquez un point sur {}   ·   Retour : enlever le dernier   ·   Échap : terminer", n + 1, c.get(*id)?.name) } else { format!("Paire {n} : cliquez le même point sur {}", c.at(registration::partners(c, *id).0)?.name) } }
         Tool::Stop(s) => format!("Stop postérieur {} : cliquez la jonction ptérygo-maxillaire   ·   Échap : plus tard", ["droit", "gauche"][*s]),
     })
 }
@@ -112,6 +119,7 @@ pub fn spot_name(c: &Case, s: &Spot) -> Option<String> {
         Spot::Point(..) => "Point de la coupe".into(),
         Spot::Stop(i) => ["Stop postérieur droit", "Stop postérieur gauche"][*i].into(),
         Spot::Measure(..) => "Bout de la mesure".into(),
+        Spot::Pair(_, i, _) => format!("Paire {}", i + 1),
     })
 }
 
@@ -123,6 +131,7 @@ pub fn move_spot(app: &mut App, s: &Spot, h: Hit) {
             Spot::Landmark(id) => { let _ = landmarks::place(c, &id, h.at, Some(h.object)); }
             Spot::Vertical(k, i) => if let Some(n) = cut(c, k) { if let Some(p) = c.ortho.cuts[n].vertical.get_mut(i) { *p = h.at; } },
             Spot::Point(k, i) => if let Some(n) = cut(c, k) { if let Some(p) = c.ortho.cuts[n].points.get_mut(i) { *p = h.at; } },
+            Spot::Pair(id, i, teeth) => { let Some(inv) = c.get(id).map(|o| o.pose.inverse()) else { return }; if let Some(p) = registration::of_mut(c, id).pairs.get_mut(i) { if teeth { p.teeth = Some(h.at); } else { p.scan = inv.transform_point3(h.at); } } }
             Spot::Stop(i) => if let Some(n) = cut(c, Kind::Lefort) { c.ortho.cuts[n].stops[i] = Some(h.at); },
             Spot::Measure(i, end) => if let Some(m) = c.measures.get_mut(i) { if end { m.b = h.at } else { m.a = h.at } },
         }

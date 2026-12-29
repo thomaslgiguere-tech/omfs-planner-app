@@ -120,15 +120,20 @@ pub fn smooth_values(around: &Lists, values: &mut Vec<f32>, times: usize) {
 
 /// Every edge longer than `max` is cut in half until none is left, neighbours included: no crack appears.
 /// Positions of the original vertices are kept.
-pub fn subdivide(m: &Mesh, max: f32, inside: impl Fn(Vec3) -> bool) -> Mesh {
+pub fn subdivide(m: &Mesh, max: f32, inside: impl Fn(Vec3) -> bool) -> Mesh { cut_long(m, max, 12, |v, a, b| inside((v[a as usize] + v[b as usize]) / 2.0)) }
+
+/// The same, a few rounds only, on the edges chosen by their two ends (added vertices: numbers after the original ones).
+pub fn halve(m: &Mesh, max: f32, rounds: usize, chosen: impl Fn(u32, u32) -> bool) -> Mesh { cut_long(m, max, rounds, |_, a, b| chosen(a, b)) }
+
+fn cut_long(m: &Mesh, max: f32, rounds: usize, chosen: impl Fn(&[Vec3], u32, u32) -> bool) -> Mesh {
     let (mut v, mut t) = (m.verts.clone(), m.tris.clone());
-    for _ in 0..12 {
+    for _ in 0..rounds {
         let mut middle: HashMap<(u32, u32), u32> = HashMap::new();
         for f in &t {
             for k in 0..3 {
                 let (a, b) = (f[k].min(f[(k + 1) % 3]), f[k].max(f[(k + 1) % 3]));
                 let (p, q) = (v[a as usize], v[b as usize]);
-                if p.distance(q) > max && inside((p + q) / 2.0) { middle.entry((a, b)).or_insert_with(|| { v.push((p + q) / 2.0); v.len() as u32 - 1 }); }
+                if p.distance(q) > max && chosen(&v, a, b) { middle.entry((a, b)).or_insert_with(|| { v.push((p + q) / 2.0); v.len() as u32 - 1 }); }
             }
         }
         if middle.is_empty() { break; }

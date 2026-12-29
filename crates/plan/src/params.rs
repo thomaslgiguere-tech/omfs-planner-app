@@ -519,8 +519,8 @@ pub const FUSE_BLEND: f64 = 1.0;
 pub const FUSE_EXACT: bool = true;
 /// mm: scan crown points this close to the fused crown (same side) can be transplanted
 pub const FUSE_EXACT_TOL: f64 = 0.15;
-/// mm from the gum line: below it, the projected CBCT crown stays (joins the root)
-pub const FUSE_EXACT_MARGIN: f64 = 0.5;
+/// mm from the gum line: below it the projected CBCT crown stays, joining the root. Tried in order until the seam closes (the add-on: the first only).
+pub const FUSE_EXACT_MARGINS: [f64; 5] = [0.5, 0.75, 1.0, 1.4, 1.8];
 /// mm: clearance around the transplanted triangles, closed by the seam
 pub const FUSE_EXACT_GAP: f64 = 0.1;
 /// triangles: smaller transplanted pieces (or teeth crumbs left in a hole) dropped

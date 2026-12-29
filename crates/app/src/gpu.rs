@@ -24,7 +24,7 @@ struct Globals { view_proj: Mat4, vox: [[f32; 4]; 4], right: [f32; 4], up: [f32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct ObjectUniform { model: Mat4, color: [f32; 4], look: Look, pad: [[f32; 4]; 8] }
+struct ObjectUniform { model: Mat4, color: [f32; 4], look: Look, pad: [[f32; 4]; 7] }
 const STRIDE: u64 = size_of::<ObjectUniform>() as u64; // 256, what every card accepts as an offset
 
 /// How the brush region and the wireframe appear on an object.
@@ -36,6 +36,8 @@ pub struct Look {
     pub tint: [f32; 4], // colour, strength
     /// Region (0 none, 1 ball, 2 walked on the surface), hardness, wireframe, flat colour.
     pub mode: [f32; 4],
+    /// Colour of a painted zone; alpha 0: the darkness of a protected one.
+    pub paint: [f32; 4],
 }
 
 pub struct GpuMesh { vertices: wgpu::Buffer, zone: Option<wgpu::Buffer>, indices: wgpu::Buffer, count: u32 }
@@ -227,7 +229,7 @@ impl Gpu {
             wgpu::BindGroupEntry { binding: 0, resource: t.globals.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.volume) },
         ] });
-        let uniforms: Vec<_> = f.meshes.iter().map(|d| ObjectUniform { model: Mat4::from(d.pose), color: d.color, look: d.look, pad: [[0.0; 4]; 8] }).collect();
+        let uniforms: Vec<_> = f.meshes.iter().map(|d| ObjectUniform { model: Mat4::from(d.pose), color: d.color, look: d.look, pad: [[0.0; 4]; 7] }).collect();
         let need = uniforms.len() as u64 * STRIDE;
         if need > t.objects.size() { t.objects = self.buffer(need * 2, wgpu::BufferUsages::UNIFORM); }
         self.queue.write_buffer(&t.objects, 0, bytemuck::cast_slice(&uniforms));

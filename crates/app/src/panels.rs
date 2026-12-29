@@ -159,6 +159,7 @@ fn bottom(app: &mut App, ui: &mut Panel) {
         let p: egui::Pos2 = app.pointer.to_array().into();
         let slice = app.panes[..3].iter().any(|q| q.rect.is_some_and(|r| r.contains(p)));
         let t = if app.grab.is_some() { "X Y Z : axe   ·   chiffres : valeur exacte   ·   Shift : précis   ·   Ctrl : par crans   ·   clic ou Entrée : accepter   ·   Échap : annuler" }
+            else if app.session.as_ref().is_some_and(|s| s.paint.is_some()) && !slice { "Glisser : peindre   ·   Ctrl : effacer   ·   F : taille   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : terminer" }
             else if app.brush.is_some() && !slice { "Glisser : sculpter   ·   Shift : lisser   ·   Ctrl : inverser   ·   F : taille   ·   Shift + F : force   ·   W : maillage   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : ranger le pinceau" }
             else if slice { "Molette ou deux doigts : coupe suivante   ·   glisser : viseur   ·   glisser à droite : contraste   ·   gauche + droite : défiler   ·   Ctrl + molette : zoom   ·   bouton du milieu : déplacer" }
             else { "Glisser : tourner   ·   Shift + glisser : déplacer   ·   molette ou pincer : zoom   ·   C : centrer   ·   1 3 7 : vues   ·   5 : perspective   ·   clic : choisir   ·   G R : bouger, tourner   ·   H : cacher   ·   / : isoler" };

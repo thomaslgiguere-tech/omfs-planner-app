@@ -1,4 +1,5 @@
 //! What an AI assistant can do in the window, once the user has turned the local server on.
+use crate::tools::Tool;
 use crate::app::{App, Section};
 use crate::camera::{Axis, Camera};
 use eframe::egui::{self, Event, Pos2, vec2};
@@ -34,7 +35,7 @@ fn tools(gestures: bool) -> Json {
         tool("command", &format!("Exécute une commande annulable, la même que le bouton de l'application. Commandes :\n{list}"), &[("name", "string", "nom de la commande"), ("args", "object", "ses arguments")]),
         tool("undo", "Annule la dernière étape (redo : la refait).", &[("redo", "boolean", "")]),
         tool("view", "Une image de la fenêtre (what = window) ou de la vue 3D seule (what = 3d).", &[("what", "string", "window ou 3d")]),
-        tool("look", "Change ce que l'on regarde : panneau, objet actif, vue. Ne change pas le cas.", &[("panel", "string", "panneau à ouvrir"), ("close", "boolean", "fermer les autres panneaux"), ("select", "", "objet actif, nom ou numéro"), ("view", "string", "front, back, left, right, top, bottom"), ("center", "array", "point [x,y,z] au centre"), ("distance", "number", "distance de l'œil, mm"), ("frame", "boolean", "tout cadrer"), ("cursor", "array", "point des coupes"), ("slices", "boolean", "vues de coupe"), ("radiographs", "boolean", "radiographies dans la vue 3D"), ("section", "object", "plan de coupe : on, plane, offset, thickness, slab_only…"), ("tool", "string", "none")]),
+        tool("look", "Change ce que l'on regarde : panneau, objet actif, vue. Ne change pas le cas.", &[("panel", "string", "panneau à ouvrir"), ("close", "boolean", "fermer les autres panneaux"), ("select", "", "objet actif, nom ou numéro"), ("view", "string", "front, back, left, right, top, bottom"), ("center", "array", "point [x,y,z] au centre"), ("distance", "number", "distance de l'œil, mm"), ("frame", "boolean", "tout cadrer"), ("cursor", "array", "point des coupes"), ("slices", "boolean", "vues de coupe"), ("radiographs", "boolean", "radiographies dans la vue 3D"), ("section", "object", "plan de coupe : on, plane, offset, thickness, slab_only…"), ("tool", "string", "none, measure, pair, crowns : outil de souris")]),
         tool("open", "Importe ou ouvre des fichiers de cet ordinateur.", &[("paths", "array", "chemins complets")]),
         tool("save", "Enregistre le cas.", &[("path", "string", "chemin .omfs")]),
     ];
@@ -120,7 +121,13 @@ impl App {
         if *a.get("select") != Json::Null { self.selected = Some(commands::Args(a.clone()).object(self.case(), "select")?); }
         if let Json::Bool(b) = a.get("slices") { self.show.slices = *b; }
         if let Json::Bool(b) = a.get("radiographs") { self.show.planes_3d = [*b; 3]; }
-        if a.get("tool").text() == Some("none") { self.tool = crate::tools::Tool::None; }
+        match a.get("tool").text() {
+            Some("none") => { self.stop_brush(); self.tool = Tool::None; }
+            Some("pair") => { self.stop_brush(); self.tool = Tool::Pair(self.selected.ok_or("choisissez l'empreinte (select)")?); }
+            Some("measure") => { self.stop_brush(); self.tool = Tool::Measure(None); }
+            Some("crowns") => { let id = self.selected.ok_or("choisissez l'empreinte (select)")?; self.paint(id, crate::app::Paint::Crowns); }
+            _ => {}
+        }
         if let Ok(p) = kernel::glam::Vec3::load(a.get("cursor")) { self.set_cursor(p); }
         if let Json::Obj(l) = a.get("section") {
             let Json::Obj(mut now) = self.ui.section.save() else { unreachable!() };

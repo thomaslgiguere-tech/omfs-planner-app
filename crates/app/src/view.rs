@@ -92,7 +92,7 @@ impl App {
         let ray = self.cam.ray(p, self.view_size());
         let (t, _) = self.sculpt_hit(ray, false)?;
         if let Some(h) = self.pick_where(ray, |o| o.id != id && o.color[3] > 0.99) && ((h.at.as_vec3() - ray.0).dot(ray.1)) < t { return None; }
-        let brush = if m.shift { Brush::Smooth } else { brush };
+        let brush = if m.shift && self.session.as_ref()?.paint.is_none() { Brush::Smooth } else { brush };
         let mut s = Drag::Stroke { brush, invert: m.ctrl && brush != Brush::Smooth, radius: self.brush_mm(ray.0 + ray.1 * t), last: p, left: 0.0 };
         self.stroke_to(&mut s, p);
         Some(s)
@@ -112,7 +112,7 @@ impl App {
     /// The brush a click would use now.
     pub fn active_brush(&self) -> Option<Brush> {
         if let Some(Drag::Stroke { brush, .. }) = self.drag { return Some(brush); }
-        self.brush.map(|b| if self.mods.shift && self.resize.is_none() { Brush::Smooth } else { b })
+        self.brush.map(|b| if self.mods.shift && self.resize.is_none() && self.session.as_ref().is_some_and(|s| s.paint.is_none()) { Brush::Smooth } else { b })
     }
 
     /// Find the region the brush would touch, exactly as a dab does, and show it on the surface.
@@ -145,10 +145,12 @@ impl App {
 
     fn look(&self, id: Id) -> Look {
         let mut l = Look { mode: [0.0, 0.0, self.show.wire as u8 as f32, 0.0], ..Default::default() };
+        if let Some(p) = self.session.as_ref().filter(|s| s.id == id).and_then(|s| s.paint) { l.paint = p.color(); }
         if let (Some(z), Some(b)) = (self.zone.filter(|_| self.session.as_ref().is_some_and(|s| s.id == id)), self.active_brush()) {
             let [r, g, bl] = match b { Brush::Smooth => [0.25, 0.60, 1.0], Brush::Inflate => [1.0, 0.42, 0.20], Brush::Mask => [0.15, 0.15, 0.20] };
             l.ball = z.centre.extend(z.radius).into();
             l.tint = [r, g, bl, self.strength[b as usize]];
+            if l.paint[3] > 0.0 { l.tint = [l.paint[0], l.paint[1], l.paint[2], 0.5]; }
             (l.mode[0], l.mode[1]) = (if self.surface_reach { 2.0 } else { 1.0 }, b.hardness());
         }
         l
