@@ -240,6 +240,21 @@ Demandé par le chirurgien le 2026-12-28 : un cœur simple et des modules, comme
 panneaux, sans toucher au cas. De vrais add-ons séparés, écrits par d'autres, sont possibles plus tard, mais ils demandent une
 interface stable et une façon de vérifier leur origine. Module envisagé : Implants.
 
+**Actualiser** *(construit le 2026-12-29, à la demande du chirurgien)* : pendant qu'on modifie l'application, passer à la nouvelle version sans la fermer soi-même,
+sans rouvrir le cas et sans perdre sa place. Réussi si :
+- le cas, les changements non enregistrés, Cmd+Z, la caméra, les coupes, l'objet actif, les panneaux ouverts et le pinceau reviennent tels quels ;
+- cela prend moins de 5 secondes sur le cas d'essai, CBCT compris ;
+- si la nouvelle version ne démarre pas, l'ancienne reste ouverte et intacte, et le dit ;
+- rien du cas ne reste sur le disque ensuite, sauf la copie de sécurité d'un travail non enregistré.
+
+Un add-on Blender est du texte relu à chaud. Ici, une pièce compilée changée dans un programme en marche pourrait lire le cas de
+travers sans le dire. L'application passe donc le cas à une copie neuve d'elle-même, puis se retire.
+
+Mesuré sur le cas d'essai : 2 secondes, écran identique au pixel près. Une version qui plante ou qui se bloque laisse l'ancienne en place.
+Pour l'instant : on ne peut plus annuler un pas d'avant l'import du CBCT, ni plus de 50 pas ; le panneau « Imprimer » se referme ;
+l'actualisation attend la fin d'un calcul, de l'IA ou d'un export, et refuse pendant la vérification d'une segmentation.
+Pour préparer une nouvelle version : `bash distribution/mac.sh`. Une fenêtre ouverte depuis `dist` la voit d'elle-même.
+
 **Mises à jour par Git** *(proposé, rien n'est publié)* :
 1. on pousse une version étiquetée (par exemple `v0.3.0`) sur GitHub ;
 2. GitHub fabrique l'application pour Mac et pour Windows, puis passe les tests ;

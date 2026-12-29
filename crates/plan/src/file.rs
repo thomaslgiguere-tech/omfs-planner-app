@@ -1,6 +1,6 @@
 //! The case file (.omfs): an ordinary zip holding the plan as readable text, the surfaces and the radiographs.
 //! Written beside the old one, then put in its place: a crash never leaves half a file.
-use crate::case::{Case, SCAN, SHAPES, Scan, Shape};
+use crate::case::{Case, Handed, SCAN, SHAPES, Scan, Shape};
 use crate::json::{Data, Json};
 use kernel::glam::{Mat3, Vec3};
 use kernel::volume::Volume;
@@ -13,20 +13,25 @@ pub const FORMAT: u32 = 1;
 
 // --- Zip, only what is needed
 
-pub fn zip(files: Vec<(String, Vec<u8>)>, p: &Progress) -> Result<Vec<u8>, String> {
+pub fn zip(files: Vec<(String, Vec<u8>)>, p: &Progress) -> Result<Vec<u8>, String> { zipped(files, true, p) }
+fn zipped(files: Vec<(String, Vec<u8>)>, smaller: bool, p: &Progress) -> Result<Vec<u8>, String> {
     let n = files.len() as f32;
     let done = std::sync::atomic::AtomicU32::new(0);
     let packed: Vec<(String, u32, usize, Vec<u8>)> = files.into_par_iter().map(|(name, data)| {
         p.check()?;
-        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
-        z.write_all(&data).and_then(|_| z.try_finish()).map_err(|e| e.to_string())?;
+        let (crc, size) = (crc32fast::hash(&data), data.len());
+        let out = if smaller {
+            let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+            z.write_all(&data).and_then(|_| z.try_finish()).map_err(|e| e.to_string())?;
+            z.finish().map_err(|e| e.to_string())?
+        } else { data };
         p.set(done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as f32 / n);
-        Ok((name, crc32fast::hash(&data), data.len(), z.finish().map_err(|e| e.to_string())?))
+        Ok((name, crc, size, out))
     }).collect::<Result<_, String>>()?;
     let (mut out, mut index) = (Vec::new(), Vec::new());
     for (name, crc, size, data) in &packed {
         if out.len() + data.len() + *size > u32::MAX as usize { return Err("cas trop gros pour un seul fichier (4 Go)".into()); }
-        let mut common = vec![20, 0, 0, 8, 8, 0, 0, 0, 0x21, 0x5A]; // version, UTF-8 names, deflate, fixed date
+        let mut common = vec![20, 0, 0, 8, if smaller { 8 } else { 0 }, 0, 0, 0, 0x21, 0x5A]; // version, UTF-8 names, deflate or as it is, fixed date
         for x in [*crc, data.len() as u32, *size as u32] { common.extend(x.to_le_bytes()); }
         common.extend((name.len() as u16).to_le_bytes());
         common.extend([0, 0]);
@@ -115,20 +120,31 @@ fn unpack_scan(b: &[u8]) -> Option<Volume> {
 
 // --- The case
 
-pub fn to_bytes(case: &Case, p: &Progress) -> Result<Vec<u8>, String> {
+pub fn to_bytes(case: &Case, p: &Progress) -> Result<Vec<u8>, String> { bytes(case, &[], &[], true, p) }
+
+type Step = (String, Case);
+/// `undo` and `redo`: only for `hand_over`. A surface is written once, however many steps share it.
+fn bytes(case: &Case, undo: &[Step], redo: &[Step], smaller: bool, p: &Progress) -> Result<Vec<u8>, String> {
     p.say("Préparation du fichier");
     let plan = Json::obj([("format", Json::Num(FORMAT as f64)), ("application", Json::str(concat!("OMFS Planner ", env!("CARGO_PKG_VERSION")))), ("unites", Json::str("mm, degrés, axes LPS")), ("cas", case.save())]);
     let mut files = vec![("plan.json".to_string(), plan.pretty().into_bytes())];
+    if !smaller {
+        let steps = |l: &[Step]| Json::Arr(l.iter().map(|(t, c)| Json::Arr(vec![t.save(), c.save()])).collect());
+        files.push(("historique.json".into(), Json::obj([("avant", steps(undo)), ("apres", steps(redo))]).write().into_bytes()));
+    }
     let mut done = std::collections::BTreeSet::new();
-    for o in &case.objects { if done.insert(o.mesh.0.uid) { files.push((format!("surfaces/{}.bin", o.mesh.0.uid), pack_mesh(&o.mesh))); } }
-    let parts = case.objects.iter().filter_map(|o| o.part.as_ref()).flat_map(|p| std::iter::once(&p.base).chain(p.steps.iter().map(|s| &s.mesh)));
-    for m in case.occlusion.shapes().into_iter().chain(parts).chain(case.splint.shapes()).chain(case.guide.shapes()).chain(case.fused.iter().map(|f| &f.original)) { if done.insert(m.0.uid) { files.push((format!("surfaces/{}.bin", m.0.uid), pack_mesh(m))); } }
+    for case in std::iter::once(case).chain(undo.iter().chain(redo).map(|s| &s.1)) {
+        for o in &case.objects { if done.insert(o.mesh.0.uid) { files.push((format!("surfaces/{}.bin", o.mesh.0.uid), pack_mesh(&o.mesh))); } }
+        let parts = case.objects.iter().filter_map(|o| o.part.as_ref()).flat_map(|p| std::iter::once(&p.base).chain(p.steps.iter().map(|s| &s.mesh)));
+        for m in case.occlusion.shapes().into_iter().chain(parts).chain(case.splint.shapes()).chain(case.guide.shapes()).chain(case.fused.iter().map(|f| &f.original)) { if done.insert(m.0.uid) { files.push((format!("surfaces/{}.bin", m.0.uid), pack_mesh(m))); } }
+    }
     if let Some(s) = &case.scan { files.push(("radiographies.bin".into(), pack_scan(s))); }
     p.say("Écriture");
-    zip(files, p)
+    zipped(files, smaller, p)
 }
 
-pub fn from_bytes(b: &[u8]) -> Result<Case, String> {
+pub fn from_bytes(b: &[u8]) -> Result<Case, String> { read(b).map(|h| h.case) }
+fn read(b: &[u8]) -> Result<Handed, String> {
     let files = unzip(b)?;
     let plan = files.iter().find(|f| f.0 == "plan.json").ok_or("ce n'est pas un cas OMFS Planner")?;
     let j = Json::parse(std::str::from_utf8(&plan.1).map_err(|_| "plan illisible")?)?;
@@ -139,17 +155,32 @@ pub fn from_bytes(b: &[u8]) -> Result<Case, String> {
     let scan = files.iter().find(|f| f.0 == "radiographies.bin").map(|f| unpack_scan(&f.1).ok_or("radiographies abîmées")).transpose()?.map(|v| Scan(v.into()));
     SHAPES.set(shapes);
     SCAN.set(scan);
-    let case = Case::load(j.get("cas"));
+    let whole = || {
+        let past = files.iter().find(|f| f.0 == "historique.json").map(|f| Json::parse(std::str::from_utf8(&f.1).map_err(|_| "historique illisible")?)).transpose()?.unwrap_or_default();
+        Ok(Handed { case: Data::load(j.get("cas"))?, undo: Data::load(past.get("avant"))?, redo: Data::load(past.get("apres"))? })
+    };
+    let out = whole();
     SHAPES.take();
     SCAN.take();
-    case
+    out
 }
 
-pub fn save(case: &Case, path: &Path, p: &Progress) -> Result<(), String> {
-    let bytes = to_bytes(case, p)?;
+/// The case and its last steps, for another copy of the application to go on with: made to be read back fast.
+/// An ordinary case file otherwise, only bigger.
+pub fn hand_over(h: &Handed, path: &Path, p: &Progress) -> Result<(), String> {
+    // One CBCT per file: the steps from before it was imported stay behind.
+    let near = |l: &[Step]| { let n = l.iter().rev().take(crate::params::STEPS_HANDED_OVER).take_while(|s| s.1.scan == h.case.scan && s.1.seg.is_none()).count(); l[l.len() - n..].to_vec() };
+    let (undo, redo) = (near(&h.undo), near(&h.redo));
+    let all = bytes(&h.case, &undo, &redo, false, p).or_else(|e| { p.check()?; if undo.is_empty() && redo.is_empty() { Err(e) } else { bytes(&h.case, &[], &[], false, p) } })?;
+    put_in_place(&all, path)
+}
+pub fn take_over(path: &Path) -> Result<Handed, String> { read(&std::fs::read(path).map_err(|e| e.to_string())?) }
+
+pub fn save(case: &Case, path: &Path, p: &Progress) -> Result<(), String> { put_in_place(&to_bytes(case, p)?, path) }
+fn put_in_place(bytes: &[u8], path: &Path) -> Result<(), String> {
     let beside = path.with_extension("omfs-en-cours");
     let mut f = std::fs::File::create(&beside).map_err(|e| e.to_string())?;
-    f.write_all(&bytes).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
+    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
     drop(f);
     std::fs::rename(&beside, path).map_err(|e| e.to_string())
 }
@@ -178,6 +209,33 @@ mod tests {
         let k = broken.len() / 2;
         broken[k] ^= 0xFF;
         assert!(from_bytes(&broken).is_err() && from_bytes(&b[..k]).is_err() && from_bytes(b"").is_err());
+    }
+
+    #[test]
+    fn the_history_goes_along_and_still_shares_its_surfaces() {
+        use crate::case::{Editor, Role};
+        let mut e = Editor::default();
+        let ball = |r| kernel::shapes::bumpy_ball(Vec3::splat(r), 4);
+        e.edit("Avant le CBCT", |c| Ok(c.add("Os", Role::Bone, ball(0.0)).id)).unwrap();
+        e.edit("CBCT", |c| { c.scan = Some(Scan(kernel::volume::synthetic(Vec3::ZERO, 20, 0.5).into())); Ok(()) }).unwrap();
+        e.edit("Guide", |c| Ok(c.add("Guide", Role::Guide, ball(9.0)).id)).unwrap();
+        e.edit("Couleur", |c| { c.objects[1].color[0] = 0.25; Ok(()) }).unwrap();
+        e.edit("De trop", |c| { c.objects.clear(); Ok(()) }).unwrap();
+        e.undo();
+        let f = std::env::temp_dir().join(format!("omfs-relais-{}.omfs", std::process::id()));
+        hand_over(&e.handed(), &f, &Default::default()).unwrap();
+        let mut r = Editor::resumed(take_over(&f).unwrap());
+        assert_eq!(open(&f).unwrap().objects.len(), 2, "an ordinary case file too");
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(r.case.objects[1].color[0], 0.25);
+        assert_eq!(r.redo().as_deref(), Some("De trop"));
+        r.undo();
+        let shown = r.case.objects[1].mesh.uid;
+        assert_eq!(r.undo().as_deref(), Some("Couleur"));
+        assert_eq!((r.case.objects[1].mesh.uid, r.case.scan.is_some()), (shown, true));
+        assert_eq!(r.undo().as_deref(), Some("Guide"));
+        assert_eq!(r.case.objects.len(), 1);
+        assert!(r.undo().is_none(), "from before the CBCT: left behind");
     }
 
     #[test]

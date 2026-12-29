@@ -157,6 +157,7 @@ pub struct App {
     pub dropped_test: Vec<PathBuf>,
     title: String,
     pub recover: crate::recover::Recover,
+    pub refresh: crate::refresh::Refresh,
     /// Modules put away.
     pub off: Vec<Module>,
 }
@@ -177,7 +178,7 @@ impl App {
             open: [Section::Case, Section::Objects, Section::View].into(), active: Section::Case,
             show: Show { slices: true, planes_3d: [false; 3], landmarks: false, wire: false, table: true, handles: false }, decor: Decor::default(),
             brush: None, session: None, brush_radius: 25.0, strength: Brush::ALL.map(Brush::strength), surface_reach: false, resize: None, zone: None,
-            job: None, snap: Default::default(), chosen: channel(), notes: vec![], check, engine: None, isolated: None, ui: Default::default(), waiting: files, remote: Default::default(), dropped_test: vec![], recover: Default::default(), title: String::new(), off: services::system::settings().get("modules_off").list().iter().filter_map(|j| plan::json::Data::load(j).ok()).collect(),
+            job: None, snap: Default::default(), chosen: channel(), notes: vec![], check, engine: None, isolated: None, ui: Default::default(), waiting: files, remote: Default::default(), dropped_test: vec![], recover: Default::default(), refresh: crate::refresh::Refresh::new(&cc.egui_ctx), title: String::new(), off: services::system::settings().get("modules_off").list().iter().filter_map(|j| plan::json::Data::load(j).ok()).collect(),
         }
     }
 
@@ -446,7 +447,7 @@ impl App {
         self.redraw();
     }
 
-    fn sync_scan(&mut self) {
+    pub fn sync_scan(&mut self) {
         let k = self.case().scan.as_ref().map_or(0, |s| Arc::as_ptr(&s.0) as usize);
         if k == self.scan { return; }
         self.scan = k;
@@ -470,6 +471,7 @@ impl eframe::App for App {
         dropped.append(&mut self.dropped_test);
         if !dropped.is_empty() { self.take_files(dropped); }
         self.before_frame_recover();
+        self.before_frame_refresh();
         self.sync_scan();
         self.take_snapshot();
         crate::begin::before_frame(self);

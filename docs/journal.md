@@ -77,3 +77,8 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **52.** Un seul modèle pour une arcade coupée en segments.
 - [ ] **53.** Un module Implants.
 - [ ] **54.** Tracer plus facilement le côté lingual de la BSSO.
+
+## H. Actualiser (2026-12-29)
+
+- [ ] **55.** Un bouton bleu « Actualiser » apparaît en haut à droite quand une nouvelle version est prête. Rien d'autre ne bouge à l'écran.
+- [ ] **56.** « Modules » → « Actualiser toute seule » : éteint au départ. Allumé, elle s'actualise après 3 secondes sans y toucher. Le préfères-tu allumé ?

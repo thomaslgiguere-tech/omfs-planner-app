@@ -170,3 +170,17 @@ pub fn choose_object(ui: &mut Ui, case: &Case, label: &str, now: Option<Id>, fou
     });
     new.filter(|n| *n != now)
 }
+
+/// Which folds inside the panels are open, and those to open again after a refresh.
+#[derive(Clone, Default)]
+pub struct Folds { pub now: std::collections::BTreeMap<String, bool>, pub wanted: std::collections::BTreeMap<String, bool> }
+impl Folds {
+    pub fn with<T>(ctx: &egui::Context, f: impl FnOnce(&mut Folds) -> T) -> T { ctx.data_mut(|d| f(d.get_temp_mut_or_default(egui::Id::unique("plis")))) }
+}
+/// Every fold goes through here, to come back as it was.
+pub fn folding<T>(ui: &mut egui::Ui, key: &str, head: egui::CollapsingHeader, show: impl FnOnce(egui::CollapsingHeader, &mut egui::Ui) -> egui::CollapsingResponse<T>) {
+    let wanted = Folds::with(ui.ctx(), |f| f.wanted.remove(key));
+    let r = show(if wanted.is_some() { head.open(wanted) } else { head }, ui);
+    let open = wanted.unwrap_or(r.openness > 0.5);
+    Folds::with(ui.ctx(), |f| if f.now.get(key) != Some(&open) { f.now.insert(key.into(), open); });
+}

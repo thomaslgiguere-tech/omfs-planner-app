@@ -54,8 +54,11 @@ pub fn delete_selected(app: &mut App) {
 pub fn all(app: &mut App, ui: &mut Panel) {
     top(app, ui);
     bottom(app, ui);
-    egui::Panel::right("panneau").resizable(true).default_size(340.0).size_range(300.0..=520.0).show(ui, |ui| {
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    let side = egui::Panel::right("panneau").resizable(true).default_size(app.refresh.width).size_range(300.0..=520.0).show(ui, |ui| {
+        let mut area = egui::ScrollArea::vertical().auto_shrink(false);
+        // Held while the folds open: the panel is too short before.
+        if let Some((y, t)) = app.refresh.scroll_to { area = area.vertical_scroll_offset(y); if t.elapsed().as_millis() > 400 { app.refresh.scroll_to = None; } ui.ctx().request_repaint(); }
+        let out = area.show(ui, |ui| {
             ui.add_space(2.0);
             if app.ui.more.print.open { return crate::print::panels(app, ui); }
             case_panel(app, ui);
@@ -77,7 +80,9 @@ pub fn all(app: &mut App, ui: &mut Panel) {
             section(app, ui, Section::Assistant, "Assistant IA (MCP)", assistant);
             ui.add_space(30.0);
         });
+        app.refresh.scroll = out.state.clamped_offset().y;
     });
+    app.refresh.width = side.response.rect.width();
     floating(app, ui.ctx());
     ask(app, ui.ctx());
     app.recover_windows();
@@ -137,7 +142,11 @@ fn top(app: &mut App, ui: &mut Panel) {
             ui.menu_button("Modules", |ui| {
                 help(ui, "La base est toujours là. Cochez ce dont vous vous servez.");
                 for m in crate::app::Module::ALL { let mut on = !app.off.contains(m); if ui.checkbox(&mut on, m.label()).changed() { app.set_module(*m, on); } }
+                ui.separator();
+                let mut on = app.refresh.auto;
+                if ui.checkbox(&mut on, "Actualiser toute seule").on_hover_text("Dès qu'une nouvelle version est prête et que vous ne touchez à rien. Sinon, un bouton « Actualiser » apparaît").changed() { app.set_auto_refresh(on); }
             });
+            if app.refresh.newer() && ui.add_enabled(app.job.is_none(), egui::Button::new(RichText::new("Actualiser").strong().color(Color32::WHITE)).fill(Color32::from_rgb(40, 105, 190))).on_hover_text("Une nouvelle version est prête. Votre travail, Cmd+Z et la vue restent comme ils sont").clicked() { app.refresh(); }
             if app.can_wire() { dirty |= ui.toggle_value(&mut app.show.wire, "Maillage").on_hover_text("Arêtes des triangles, et sommets quand on s'approche (W)").changed(); }
             let plan = !app.ui.more.print.open;
             if plan { dirty |= ui.toggle_value(&mut app.show.landmarks, "Repères").on_hover_text("Les garder toujours visibles. Sinon ils n'apparaissent que dans les panneaux qui s'en servent").changed(); }
@@ -441,7 +450,7 @@ fn landmarks_panel(app: &mut App, ui: &mut Panel) {
     help(ui, "Un point placé se corrige en le glissant sur la surface. « Placer » passe au suivant du groupe.");
     for (g, kinds) in landmarks::GROUPS {
         let done = kinds.iter().filter(|k| app.case().landmarks.contains_key(k.id)).count();
-        egui::CollapsingHeader::new(format!("{g}   {done}/{}", kinds.len())).id_salt(g).default_open(done > 0 && done < kinds.len() || *g == landmarks::GROUPS[0].0).show(ui, |ui| for k in *kinds {
+        folding(ui, g, egui::CollapsingHeader::new(format!("{g}   {done}/{}", kinds.len())).id_salt(g).default_open(done > 0 && done < kinds.len() || *g == landmarks::GROUPS[0].0), |h, ui| h.show(ui, |ui| for k in *kinds {
             let placed = app.case().landmarks.get(k.id).cloned();
             let placing = app.tool == Tool::Landmark(k.id);
             ui.horizontal(|ui| {
@@ -454,7 +463,7 @@ fn landmarks_panel(app: &mut App, ui: &mut Panel) {
                     if toggle(ui, placing, if placed.is_some() { "Replacer" } else { "Placer" }).clicked() { app.stop_brush(); app.tool = if placing { Tool::None } else { Tool::Landmark(k.id) }; app.redraw(); }
                 });
             });
-        });
+        }));
     }
 }
 

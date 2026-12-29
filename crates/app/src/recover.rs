@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-const WORK: &str = "travail.omfs";
+pub const WORK: &str = "travail.omfs";
 /// Written once per CBCT: it is by far the heaviest and never changes.
 const SCAN: &str = "radiographies.omfs";
 /// Holds the lock while the application lives, and the place of the case being worked on.
@@ -38,10 +38,24 @@ type Mark = (u64, u64);
 
 fn root() -> PathBuf { services::system::settings_folder().join("recuperation") }
 
-fn claim(dir: &Path) -> Option<File> {
+pub fn claim(dir: &Path) -> Option<File> {
     let f = File::options().read(true).write(true).create(true).truncate(false).open(dir.join(LOCK)).ok()?;
     f.try_lock().ok()?;
     Some(f)
+}
+
+/// A folder of ours for a copy of the work.
+pub fn folder() -> Result<PathBuf, String> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let dir = root().join(format!("{since}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+impl Recover {
+    pub fn busy(&self) -> bool { self.writing.is_some() }
+    pub fn asking(&self) -> bool { self.closing || !self.found.is_empty() }
+    pub fn place(&self) -> Option<PathBuf> { self.mine.as_ref().map(|m| m.0.clone()) }
 }
 
 fn found(root: &Path) -> Vec<Found> {
@@ -119,9 +133,7 @@ impl App {
 
     fn copy_now(&mut self, mark: Mark) -> Result<(), String> {
         if self.recover.mine.is_none() {
-            let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-            let dir = root().join(format!("{since}-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let dir = folder()?;
             let lock = claim(&dir).ok_or("dossier déjà pris")?;
             self.recover.mine = Some((dir, lock));
         }
@@ -183,6 +195,8 @@ impl App {
         self.launch("Reprendre", Box::new(move |c, p| { p.say("Lecture du travail retrouvé"); *c = read(&dir)?; Ok("Travail retrouvé : enregistrez-le".into()) }), crate::app::After::Recovered(of));
         self.recover.taken = Some(f);
     }
+    /// The relay of a refresh is the safety copy until the next one is written over it.
+    pub fn adopt(&mut self, dir: PathBuf, lock: File) { self.recover.mine = Some((dir, lock)); self.recover.copied = Some((self.mark(), Instant::now())); }
     /// The found copy is let go only once its content is in a copy of ours.
     pub fn recovered(&mut self) {
         let mark = self.mark();

@@ -692,3 +692,9 @@ pub const SOFT_SMOOTH_STEPS: usize = 12;
 pub const SOFT_PREOP_COLOUR: [f32; 4] = [0.55, 0.75, 1.0, 0.35];
 /// unsaved work copied aside this often, against a crash
 pub const SAFETY_COPY_EVERY_S: u64 = 120;
+/// « Actualiser »: how many steps can still be undone afterwards
+pub const STEPS_HANDED_OVER: usize = 50;
+/// s: a new version that shows nothing by then is given up
+pub const REFRESH_LIMIT_S: u64 = 60;
+/// s without touching anything before the window refreshes by itself, when that is asked for
+pub const REFRESH_IDLE_S: u64 = 3;

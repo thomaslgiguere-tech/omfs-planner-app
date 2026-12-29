@@ -272,7 +272,7 @@ pub fn lasso(app: &mut App, loop_: &[Vec2], add: bool) {
 pub fn fold(ui: &mut Panel, title: &str, open: bool, body: impl FnOnce(&mut Panel)) {
     eframe::egui::Frame::NONE.fill(eframe::egui::Color32::from_gray(38)).corner_radius(5.0).inner_margin(6.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        CollapsingHeader::new(RichText::new(title).strong()).id_salt((title, open)).default_open(open).show_unindented(ui, body);
+        folding(ui, title, CollapsingHeader::new(RichText::new(title).strong()).id_salt((title, open)).default_open(open), |h, ui| h.show_unindented(ui, body));
     });
 }
 fn take(app: &mut App, t: Tool) { app.stop_brush(); let on = std::mem::discriminant(&app.tool) != std::mem::discriminant(&t); app.tool = if on { t } else { Tool::None }; app.ui.more.shop.ghost.clear(); app.redraw(); }

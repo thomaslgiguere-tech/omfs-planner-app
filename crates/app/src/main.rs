@@ -5,6 +5,7 @@ mod begin;
 mod bite;
 mod print;
 mod recover;
+mod refresh;
 mod snapshot;
 mod splints;
 mod camera;
@@ -26,8 +27,15 @@ fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let files: Vec<std::path::PathBuf> = args.iter().filter(|a| !a.starts_with("--")).map(Into::into).collect();
     let size = if args.iter().any(|a| a == "--petit") { [1500.0, 900.0] } else { [1800.0, 1050.0] };
+    // Taking the place of an older window: its work is read before ours opens.
+    let relay = match args.iter().find_map(|a| a.strip_prefix("--relais=")).map(|d| refresh::Relay::read(d.into())) {
+        Some(Err(e)) => { eprintln!("relais : {e}"); std::process::exit(3) }
+        Some(Ok(r)) => Some(r),
+        None => None,
+    };
+    let window = egui::ViewportBuilder::default().with_title("OMFS Planner").with_inner_size(size).with_min_inner_size([1000.0, 600.0]).with_drag_and_drop(true);
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("OMFS Planner").with_inner_size(size).with_min_inner_size([1000.0, 600.0]).with_drag_and_drop(true),
+        viewport: if let Some(r) = &relay { r.place(window) } else { window },
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
@@ -40,6 +48,11 @@ fn main() -> eframe::Result {
     options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     eframe::run_native("omfs-planner", options, Box::new(|cc| {
         let mut a = app::App::new(cc, files);
+        if let Some(r) = relay {
+            a.remote.gestures = args.iter().any(|a| a == "--essai");
+            a.resume(r);
+            return Ok(Box::new(a));
+        }
         a.look_for_lost_work();
         // Tests: the local server from the start, with a known key, and scripted gestures.
         if let Some(i) = args.iter().position(|a| a == "--essai") {

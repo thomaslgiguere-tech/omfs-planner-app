@@ -218,6 +218,10 @@ impl Case {
     pub fn axes(&self) -> [DVec3; 3] { self.frame.map_or([DVec3::X, DVec3::Y, DVec3::Z], |f| [f.matrix3.x_axis, f.matrix3.y_axis, f.matrix3.z_axis]) }
 }
 
+/// A case and its history.
+#[derive(Clone)]
+pub struct Handed { pub case: Case, pub undo: Vec<(String, Case)>, pub redo: Vec<(String, Case)> }
+
 /// The open case and its history.
 pub struct Editor {
     pub case: Case,
@@ -236,6 +240,10 @@ impl Default for Editor { fn default() -> Self { Self::new(Case::default()) } }
 
 impl Editor {
     pub fn new(case: Case) -> Self { Self { case, undo: vec![], redo: vec![], holding: false, version: 1, saved: 1 } }
+
+    /// All of it, to go on in another copy of the application.
+    pub fn handed(&self) -> Handed { Handed { case: self.case.clone(), undo: self.undo.clone(), redo: self.redo.clone() } }
+    pub fn resumed(h: Handed) -> Self { Self { undo: h.undo, redo: h.redo, ..Self::new(h.case) } }
 
     /// The only door to a change of the case. If it fails, nothing has changed.
     pub fn edit<T>(&mut self, label: &str, change: impl FnOnce(&mut Case) -> Result<T, String>) -> Result<T, String> {

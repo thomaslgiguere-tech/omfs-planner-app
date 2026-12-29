@@ -88,6 +88,8 @@ fn ask(app: &mut App, w: Work) {
     if b.run.is_some() { if !b.queue.contains(&w) { b.queue.push(w); } } else { launch(app, w, &cbct); }
 }
 
+impl Ui { pub fn running(&self) -> bool { self.run.is_some() } }
+
 pub fn open(app: &mut App, file: PathBuf) {
     let cbct = app.ui.more.begin.cbct.clone();
     let own = cbct.as_ref().is_some_and(|c| ai::found(c, ai::PROBABILITIES).as_ref() == Some(&file));

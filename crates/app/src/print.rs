@@ -68,6 +68,8 @@ fn resin(app: &App) -> Option<&Profile> { let u = &app.ui.more.print; u.resins.i
 fn wanted(app: &App) -> Supports { let p = &app.case().plate; Supports { on: p.supports, pad: p.base == Base::Pad, lift: p.lift, density: p.density, tip: p.tip } }
 fn on_raft(app: &App) -> bool { app.case().plate.supports && app.case().plate.base == Base::Raft }
 
+impl Ui { pub fn running(&self) -> bool { self.running.is_some() || self.exporting.is_some() } }
+
 pub fn open(app: &mut App) {
     app.stop_brush();
     app.tool = crate::tools::Tool::None;

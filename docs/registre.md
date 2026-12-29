@@ -20,6 +20,7 @@ Les points à confirmer sont dans `journal.md`.
 | Serveur MCP local, désactivé par défaut : vue, état du cas, commandes annulables | Remplacé | 2 | Demande du chirurgien (2026-12-28) ; morceau 2.8 de `construction.md` ; remplace `blender-mcp` | à essayer |
 | Fichier de cas, sauvegarde automatique | Remplacé | 2 | Remplace le .blend | à essayer |
 | Question avant de fermer, Cmd+Q compris ; copie retrouvée après une panne | Remplacé | 2 | `recover.rs` ; ajouté le 2026-12-29 | à essayer |
+| « Actualiser » : passer à la nouvelle version sans perdre sa place | Remplacé | 2 | Demande du chirurgien (2026-12-29) ; remplace « Reload Scripts » ; `refresh.rs` ; critères dans plan.md, section 13 | à essayer |
 | Modules : cacher les groupes de panneaux inutiles | Remplacé | 2 | Demande du chirurgien (2026-12-28) ; plan.md, section 13 | à essayer |
 | Aides visuelles seulement pendant leur outil (repères, poignées, tableaux) | Remplacé | 2 | Demande du chirurgien (2026-12-28) | à essayer |
 | Export d'un cas depuis l'add-on | Remplacé | 2 | À coder côté add-on, avec accord | à planifier |
