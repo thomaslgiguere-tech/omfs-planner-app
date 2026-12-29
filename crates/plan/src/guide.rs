@@ -441,8 +441,13 @@ pub fn add_bar(case: &mut Case, part: Id, (a, na): (DVec3, DVec3), (b, nb): (DVe
     let over = |p: DVec3, n: DVec3| (0..24).filter(|k| { let a = *k as f64 / 24.0 * std::f64::consts::TAU; turned_like(m, p + (v * a.cos() + w * a.sin()) * r, n, r + REINFORCE_FILLET + 1.0).is_none() }).count() as f64 / 24.0 > 0.05;
     let past = over(bar.a, bar.na) || over(bar.b, bar.nb);
     bar.n = case.guide.number();
+    let n = bar.n;
+    let count = |c: &Case| { let m = &c.get(part).unwrap().mesh; topology::components(m.verts.len(), &m.tris).1 };
+    let before = count(case);
     case.guide.bars.push(bar);
     sync(case);
+    // Past the rim, the flared end has nothing to melt into and falls to crumbs.
+    if past && count(case) > before { remove(case, What::Bar, n); return Err("Le renfort dépasse le rebord de la pièce : cliquez plus loin du bord, ou réduisez le diamètre".into()); }
     Ok(if past { "Renfort ajouté, mais le tube dépasse le rebord : cliquez plus loin du bord, ou réduisez le diamètre".into() } else { "Renfort ajouté".into() })
 }
 
