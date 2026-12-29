@@ -3,8 +3,9 @@ use crate::mesh::Mesh;
 use glam::DVec3;
 use rayon::prelude::*;
 
-/// mm: vertices are kept in single precision, a few millionths of a millimetre off at 100 mm.
-const ROUNDING: f64 = 1e-4;
+/// mm: cuts are exact, but their vertices are then kept in single precision: slivers along an edge pass each other by a
+/// few tenths of a micron. A print layer is 50 microns.
+const ROUNDING: f64 = 1e-3;
 
 fn edge_cuts(p: DVec3, q: DVec3, t: [DVec3; 3]) -> bool {
     let vol = |a: DVec3, b: DVec3, c: DVec3, d: DVec3| (b - a).cross(c - a).dot(d - a);
@@ -18,16 +19,18 @@ fn edge_cuts(p: DVec3, q: DVec3, t: [DVec3; 3]) -> bool {
     (a > 0.0 && b > 0.0 && c > 0.0) || (a < 0.0 && b < 0.0 && c < 0.0)
 }
 
-/// Number of triangles that cut another one.
-pub fn count(m: &Mesh) -> usize {
+/// Triangles that cut another one, each with the first it cuts.
+pub fn pairs(m: &Mesh) -> Vec<(u32, u32)> {
     let corners = |i: u32| m.corners(i).map(|p| p.as_dvec3());
-    (0..m.tris.len() as u32).into_par_iter().filter(|&i| {
+    (0..m.tris.len() as u32).into_par_iter().filter_map(|i| {
         let (t, a) = (m.tris[i as usize], corners(i));
         let c = m.corners(i);
-        m.in_box(c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2])).into_iter().any(|j| {
+        m.in_box(c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2])).into_iter().find(|&j| {
             if j == i || m.tris[j as usize].iter().any(|k| t.contains(k)) { return false; }
             let b = corners(j);
             (0..3).any(|k| edge_cuts(a[k], a[(k + 1) % 3], b) || edge_cuts(b[k], b[(k + 1) % 3], a))
-        })
-    }).count()
+        }).map(|j| (i, j))
+    }).collect()
 }
+/// Number of triangles that cut another one.
+pub fn count(m: &Mesh) -> usize { pairs(m).len() }

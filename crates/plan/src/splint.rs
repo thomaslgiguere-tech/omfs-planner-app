@@ -401,7 +401,10 @@ fn unfold(c: &[DVec3], out: Vec<DVec3>, lin: &mut [f64], buc: &mut [f64]) -> Vec
             (0..c.len()).map(|i| DVec3::new(v[0][i], v[1][i], v[2][i]).normalize()).collect()
         };
         // A slanted row reaches as far from the middle line as the straight one did.
-        let wide = |w: &[f64]| -> Vec<f64> { w.iter().enumerate().map(|(i, w)| w / n[i].dot(out[i]).max(0.7)).collect() };
+        let wide = |w: &[f64]| -> Vec<f64> {
+            let l: Vec<f64> = w.iter().enumerate().map(|(i, w)| w / n[i].dot(out[i]).max(0.7)).collect();
+            if sigma == 1.0 { l } else { let k = 3.0 * sigma / row; bell(&cover(&l, k as usize), k / 4.0) }
+        };
         let (a, b) = (wide(lin), wide(buc));
         if !crossing(&n, &a, &b) { if sigma > 1.0 { lin.copy_from_slice(&a); buc.copy_from_slice(&b); } return n; }
         sigma *= 1.25;
@@ -878,6 +881,7 @@ pub mod tests {
             let n = unfold(&c, out.clone(), &mut lin, &mut buc);
             assert_eq!(n == out, !tight);
             for i in 1..c.len() { assert!(((c[i] - n[i] * lin[i]) - (c[i - 1] - n[i - 1] * lin[i - 1])).dot(c[i] - c[i - 1]) > 0.0, "{radius} {i}"); }
+            assert!(lin.windows(2).all(|w| (w[1] - w[0]).abs() < 0.3), "no notch in the edge");
             assert!(!tight || lin.iter().zip(&n).zip(&out).all(|((l, n), o)| l * n.dot(*o) > 11.9 || n.dot(*o) < 0.7));
         }
     }
