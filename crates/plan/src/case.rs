@@ -196,6 +196,7 @@ impl Case {
     pub fn remove(&mut self, id: Id) {
         crate::movement::release(self, id);
         crate::occlusion::forget(self, id);
+        crate::guide::forget(self, id);
         self.objects.retain(|o| o.id != id);
         self.registrations.retain(|r| r.scan != id);
         self.fused.retain(|f| f.teeth != id);
@@ -240,8 +241,9 @@ impl Editor {
         Ok(out)
     }
 
-    pub fn commit(&mut self, label: &str, next: Case) {
+    pub fn commit(&mut self, label: &str, mut next: Case) {
         self.holding = false;
+        crate::guide::sync(&mut next);
         if next == self.case { return; }
         let before = std::mem::replace(&mut self.case, next);
         self.push(label, before);
@@ -262,7 +264,8 @@ impl Editor {
         if self.holding && self.undo.last().is_some_and(|u| u.0 == label) { self.redo.clear(); self.version += 1; } else { self.push(label, before); }
         self.holding = true;
     }
-    pub fn release(&mut self) { self.holding = false; }
+    /// The parts are made again once the hand lets go, not at every small change.
+    pub fn release(&mut self) { if std::mem::take(&mut self.holding) && crate::guide::sync(&mut self.case) { self.version += 1; } }
 
     /// Give up the drag in progress.
     pub fn abandon(&mut self) { if self.holding { self.undo(); self.redo.pop(); } }

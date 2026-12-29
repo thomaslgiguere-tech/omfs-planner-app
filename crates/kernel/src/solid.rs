@@ -86,6 +86,25 @@ pub fn boolean(a: &Mesh, b: &Mesh, b_in_a: &DAffine3, op: Op) -> Result<Cut, Str
     solid(a, &DAffine3::IDENTITY)?.apply(op, &solid(b, b_in_a)?)?.finish()
 }
 
+/// The same solid made of even triangles, closed whatever the state of the source (folds, pieces inside one another).
+/// Details smaller than `cell` are lost.
+pub fn remeshed(m: &Mesh, cell: f64) -> Result<Mesh, String> {
+    m.bvh();
+    m.normals();
+    let grow = DVec3::splat(cell * 3.0);
+    let (lo, hi) = (m.min.as_dvec3() - grow, m.max.as_dvec3() + grow);
+    let n = ((hi - lo) / cell).to_array().iter().product::<f64>();
+    if n > 6e7 { return Err(format!("pièce trop grande pour un maillage de {cell} mm")); }
+    // Inside = more surfaces left than entered, seen from three sides: folds do not fool it.
+    let inside = |p: glam::Vec3| [glam::Vec3::new(0.31, 0.17, 0.93), glam::Vec3::new(-0.83, 0.41, 0.37), glam::Vec3::new(0.21, -0.91, -0.35)].iter()
+        .filter(|d| m.crossings(p, d.normalize()).iter().filter(|c| c.0 > 0.0).map(|(_, t)| if m.cross(*t).dot(**d) > 0.0 { 1 } else { -1 }).sum::<i32>() > 0).count() >= 2;
+    let s = Manifold::from_sdf(|x, y, z| { let p = DVec3::new(x, y, z).as_vec3(); let d = m.nearest(p).distance as f64; if inside(p) { d } else { -d } }, (lo.to_array(), hi.to_array()), cell, 0.0, -1.0);
+    s.status().map_err(|e| format!("maillage refait impossible ({e:?})"))?;
+    let out = Solid { m: s, patches: vec![] };
+    if out.is_empty() { return Err("il ne resterait rien".into()); }
+    Ok(out.finish()?.mesh)
+}
+
 /// Flat polygons (outer counter-clockwise, holes clockwise) to triangles, numbered over all points in order.
 pub fn triangulate(polygons: &[Vec<[f64; 2]>]) -> Vec<Tri> { manifold3d::triangulate_polygons(polygons, -1.0).unwrap_or_default() }
 

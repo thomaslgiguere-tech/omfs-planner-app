@@ -19,6 +19,7 @@ pub mod ortho;
 #[allow(clippy::approx_constant)]
 pub mod params;
 pub mod parts;
+pub mod pins;
 pub mod registration;
 pub mod seating;
 pub mod segments;

@@ -194,6 +194,102 @@ fn cut_long(m: &Mesh, max: f32, rounds: usize, chosen: impl Fn(&[Vec3], u32, u32
     Mesh::new(v, t)
 }
 
+/// The part of a surface where a value carried by its vertices is above a level, cut clean along that level: no
+/// staircase. Points of the cut stay on the surface.
+pub fn above(m: &Mesh, values: &[f32], level: f32) -> Mesh {
+    let (mut verts, mut tris) = (m.verts.clone(), vec![]);
+    let mut cut: HashMap<(u32, u32), u32> = HashMap::new();
+    for t in &m.tris {
+        let on = t.map(|i| values[i as usize] > level);
+        let n = on.iter().filter(|x| **x).count();
+        if n == 3 { tris.push(*t); }
+        if n == 0 || n == 3 { continue; }
+        // Start at the vertex alone on its side.
+        let k = (0..3).find(|k| on[*k] == (n == 1)).unwrap();
+        let [a, b, c] = [t[k], t[(k + 1) % 3], t[(k + 2) % 3]];
+        let mut between = |p: u32, q: u32| *cut.entry((p.min(q), p.max(q))).or_insert_with(|| {
+            let (p, q) = (p.min(q), p.max(q));
+            let (u, w) = (values[p as usize], values[q as usize]);
+            // Never against an end: no sliver.
+            verts.push(m.verts[p as usize].lerp(m.verts[q as usize], ((level - u) / (w - u)).clamp(0.1, 0.9)));
+            verts.len() as u32 - 1
+        });
+        let (x, y) = (between(a, b), between(a, c));
+        if n == 1 { tris.push([a, x, y]); } else { tris.extend([[x, b, c], [x, c, y]]); }
+    }
+    Mesh::new(verts, tris).part(|_| true).0
+}
+
+/// Triangles reached from one of them without crossing a fold sharper than `angle` (degrees).
+pub fn facet(m: &Mesh, from: u32, angle: f32) -> Vec<u32> {
+    let around = faces(m.verts.len(), &m.tris);
+    let limit = angle.to_radians().cos();
+    let mut seen = vec![false; m.tris.len()];
+    seen[from as usize] = true;
+    let mut out = vec![from];
+    let mut k = 0;
+    while k < out.len() {
+        let f = out[k];
+        k += 1;
+        let (t, n) = (m.tris[f as usize], m.face_normal(f));
+        for e in 0..3 {
+            let (a, b) = (t[e], t[(e + 1) % 3]);
+            for g in around.of(a) {
+                if !seen[*g as usize] && m.tris[*g as usize].contains(&b) && (m.face_normal(*g).dot(n) > limit || m.cross(*g).length() < 1e-9) { seen[*g as usize] = true; out.push(*g); }
+            }
+        }
+    }
+    out
+}
+
+/// A thick shell on an open surface: its inside face `gap` away along the normals, its outside face `gap + thickness`
+/// away along evened normals, then smoothed; the inside face is never smoothed. The first half of the vertices is inside.
+pub fn shell(sheet: &Mesh, gap: f32, thickness: f32, smoothing: usize) -> Mesh {
+    let n = sheet.verts.len();
+    let around = neighbours(n, &sheet.tris);
+    let normals = sheet.normals();
+    let mut even = normals.to_vec();
+    for _ in 0..smoothing {
+        even = (0..n).into_par_iter().map(|i| { let l = around.of(i as u32); (even[i] + l.iter().map(|k| even[*k as usize]).sum::<Vec3>() / l.len().max(1) as f32).normalize_or(even[i]) }).collect();
+    }
+    let outside = Mesh::new((0..n).map(|i| sheet.verts[i] + normals[i] * gap + even[i] * thickness).collect(), sheet.tris.clone());
+    let outside = smooth(&outside, 0.5, smoothing, |_| 1.0);
+    let verts: Vec<Vec3> = (0..n).map(|i| sheet.verts[i] + normals[i] * gap).chain(outside.verts.iter().copied()).collect();
+    let up = n as u32;
+    let mut tris: Vec<Tri> = sheet.tris.iter().map(|t| [t[0], t[2], t[1]]).collect();
+    tris.extend(sheet.tris.iter().map(|t| t.map(|i| i + up)));
+    for (a, b) in crate::repair::open_edges(&sheet.tris) { tris.extend([[a, b, b + up], [a, b + up, a + up]]); }
+    Mesh::new(verts, tris)
+}
+
+/// Erase the chosen vertices' triangles and close each hole left by a membrane stretched on its rim. The rest does not move.
+pub fn erase_fill(m: &Mesh, chosen: impl Fn(u32) -> bool, edge: f32, times: usize) -> Result<Mesh, String> {
+    let before: std::collections::HashSet<(u32, u32)> = crate::repair::open_edges(&m.tris).into_iter().collect();
+    let kept = m.part(|t| !m.tris[t as usize].iter().all(|i| chosen(*i)));
+    if kept.0.tris.len() == m.tris.len() { return Err("Rien à effacer : peignez d'abord la zone".into()); }
+    if kept.0.tris.len() < 4 { return Err("Il ne resterait rien de la pièce".into()); }
+    let k = kept.0;
+    let old = k.verts.len() as u32;
+    let (mut verts, mut tris) = (k.verts.clone(), k.tris.clone());
+    let mut mean = (0.0, 0usize);
+    // A rim that was already there is an open border, not a hole of ours.
+    let old_rim: std::collections::HashSet<[u32; 3]> = before.iter().flat_map(|e| [e.0, e.1]).map(|i| m.verts[i as usize].to_array().map(f32::to_bits)).collect();
+    for r in rims(&k.tris) {
+        if r.iter().all(|i| old_rim.contains(&k.verts[*i as usize].to_array().map(f32::to_bits))) { continue; }
+        let c = r.iter().map(|i| verts[*i as usize]).sum::<Vec3>() / r.len() as f32;
+        let n = verts.len() as u32;
+        verts.push(c);
+        for i in 0..r.len() {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            tris.push([b, a, n]);
+            mean = (mean.0 + k.verts[a as usize].distance(k.verts[b as usize]), mean.1 + 1);
+        }
+    }
+    let max = edge * mean.0 / mean.1.max(1) as f32;
+    let filled = halve(&Mesh::new(verts, tris), max, 8, |a, b| a >= old || b >= old);
+    Ok(smooth(&filled, 1.0, times, |i| if i >= old { 1.0 } else { 0.0 }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +315,37 @@ mod tests {
         let s = smooth(&m, 0.5, 10, |i| if m.verts[i as usize].x > 0.0 { 0.0 } else { 1.0 });
         assert!((0..m.verts.len()).all(|i| m.verts[i].x <= 0.0 || m.verts[i] == s.verts[i]));
         assert!(s.verts != m.verts);
+    }
+
+    #[test]
+    fn a_shell_on_a_part_of_a_ball() {
+        let m = sphere(Vec3::ZERO, 20.0, 40);
+        let v: Vec<f32> = m.verts.iter().map(|p| p.z).collect();
+        let cap = above(&m, &v, 12.0);
+        // Cut clean: the rim is at the level, but for the slivers avoided.
+        let rim: Vec<u32> = rims(&cap.tris).remove(0);
+        assert!(rim.iter().all(|i| (cap.verts[*i as usize].z - 12.0).abs() < 0.15) && cap.verts.iter().all(|p| p.length() < 20.01));
+        assert!((cap.area() / (std::f64::consts::TAU * 20.0 * 8.0) - 1.0).abs() < 0.01, "{}", cap.area());
+        let s = shell(&cap, 0.1, 3.0, 4);
+        assert!(crate::repair::is_closed(&s.tris) && s.volume() > 0.0 && crate::crossing::count(&s) == 0);
+        let n = cap.verts.len();
+        assert!(s.verts[..n].iter().all(|p| (p.length() - 20.1).abs() < 0.02));
+        let far: Vec<f32> = s.verts[n..].iter().map(|p| p.length()).collect();
+        assert!(far.iter().all(|r| *r > 22.8 && *r < 23.15));
+        // The inside face, picked by its folds.
+        let inside = facet(&s, 0, 20.0);
+        assert_eq!(inside.len(), cap.tris.len());
+        let round = crate::solid::remeshed(&s, 0.5).unwrap();
+        assert!(crate::repair::is_closed(&round.tris) && (round.volume() / s.volume() - 1.0).abs() < 0.03, "{} {}", round.volume(), s.volume());
+    }
+
+    #[test]
+    fn a_bump_erased() {
+        let m = ball(Vec3::ZERO, 40, |d| 20.0 + 3.0 * (-((1.0 - d.z) * 30.0).powi(2)).exp());
+        assert!(m.max.z > 22.9);
+        let e = erase_fill(&m, |i| { let p = m.verts[i as usize]; p.z > 0.0 && p.truncate().length() < 7.5 }, 1.5, 200).unwrap();
+        assert!(crate::repair::is_closed(&e.tris) && e.max.z < 19.2 && e.max.z > 18.0, "{}", e.max.z);
+        assert_eq!(crate::crossing::count(&e), 0);
+        assert!(erase_fill(&m, |_| false, 1.5, 10).is_err());
     }
 }

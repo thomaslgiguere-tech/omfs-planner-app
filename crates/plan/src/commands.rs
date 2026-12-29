@@ -2,7 +2,7 @@
 use crate::case::{Action, Case, Id, Landmark, Measure, Object, Role};
 use crate::json::{Data, Json};
 use crate::ortho::Kind;
-use crate::{intermediate, parts, splint, analysis, ceph, condyle, frame, genio, landmarks, movement, occlusion, ortho, registration, segments};
+use crate::{guide, pins, intermediate, parts, splint, analysis, ceph, condyle, frame, genio, landmarks, movement, occlusion, ortho, registration, segments};
 use kernel::Progress;
 use kernel::glam::DVec3;
 
@@ -132,6 +132,38 @@ pub static ALL: &[Command] = commands! {
     "splint_solid" "Solidifier" "" |c, p, _| splint::solidify(c, p);
     "wire_hole" "Trou pour fil" "object, at [x,y,z]" |c, _, a| { let id = a.object(c, "object")?; splint::wire_hole(c, id, a.point("at")?) };
     "splint_relief" "Alléger pour l'ouverture" "object" |c, p, a| { let id = a.object(c, "object")?; splint::relieve(c, id, p) };
+    "guide_zone" "Peindre la zone du guide" "object (os), at [x,y,z], radius mm, off (effacer)" |c, _, a| {
+        let (id, at, r) = (a.object(c, "object")?, a.point("at")?, a.num("radius")?);
+        let o = c.get(id).unwrap();
+        let mut z = guide::zone(c, id).0.to_vec();
+        z.resize(o.mesh.verts.len(), 0.0);
+        for (z, p) in z.iter_mut().zip(&o.mesh.verts) { if o.world(*p).distance(at) < r { *z = if a.flag("off") { 0.0 } else { 1.0 }; } }
+        c.guide.source = Some(id);
+        guide::set_zone(c, id, crate::case::Zones(z.into()));
+        Ok(String::new())
+    };
+    "guide_zone_change" "Modifier la zone du guide" "how (Grow, Shrink, Smooth, Invert, Clear)" |c, _, a| { let id = guide::source(c).ok_or("Choisissez l'os")?; let z = guide::changed(&c.get(id).unwrap().mesh, &guide::zone(c, id), a.get("how")?); guide::set_zone(c, id, z); Ok(String::new()) };
+    "guide_extract" "Extraire le guide" "" |c, p, _| guide::extract(c, p);
+    "guide_shell" "Jeu et épaisseur du guide" "object, gap mm, thickness mm, smooth (passes)" |c, _, a| { let id = a.object(c, "object")?; let (g, t, n) = (a.num("gap").ok(), a.num("thickness").ok(), a.num("smooth").ok()); guide::reshape(c, id, |s| { if let Some(g) = g { s.gap = g; } if let Some(t) = t { s.thickness = t; } if let Some(n) = n { s.smooth = n as usize; } })?; Ok(String::new()) };
+    "guide_remesh" "Refaire le maillage" "object" |c, p, a| { let id = a.object(c, "object")?; guide::remesh(c, id, p) };
+    "guide_edge" "Bord au trait d'ostéotomie" "object, keep (above, below ou none)" |c, _, a| { let id = a.object(c, "object")?; guide::set_edge(c, id, match a.text("keep")? { "above" => Some(true), "below" => Some(false), _ => None })?; Ok(String::new()) };
+    "guide_trim" "Couper par un plan" "object, a [x,y,z], b [x,y,z], view [x,y,z]" |c, _, a| { let id = a.object(c, "object")?; guide::add_trim(c, id, a.point("a")?, a.point("b")?, a.point("view")?) };
+    "guide_follow" "Appliquer le mouvement au guide" "object (segment), guide, off (retour préop)" |c, _, a| { let g = a.object(c, "guide")?; if a.flag("off") { movement::guide_back(c, g); } else { let id = segment(c, a)?; movement::guide_follows(c, id, g)?; } Ok(String::new()) };
+    "screw" "Ajouter une vis" "a (entrée) [x,y,z], b (sortie) [x,y,z]" |c, _, a| guide::add_screw(c, a.point("a")?, a.point("b")?);
+    "sleeve" "Ajouter un manchon" "object, screw, along mm (négatif : hors de l'os) ; réglages dans guide.next_sleeve" |c, _, a| { let (id, v) = (a.object(c, "object")?, a.object(c, "screw")?); guide::add_sleeve(c, id, v, a.num("along")?) };
+    "fixation_hole" "Trou de fixation" "object, at, normal" |c, _, a| { let id = a.object(c, "object")?; guide::add_fixation(c, id, a.point("at")?, a.point("normal")?) };
+    "irrigation_hole" "Trou d'irrigation" "object, a, b" |c, _, a| { let id = a.object(c, "object")?; guide::add_irrigation(c, id, a.point("a")?, a.point("b")?) };
+    "reinforce" "Renforcer entre deux points" "object, a, na (normale), b, nb" |c, _, a| { let id = a.object(c, "object")?; guide::add_bar(c, id, (a.point("a")?, a.point("na")?), (a.point("b")?, a.point("nb")?)) };
+    "pin" "Ajouter une pin femelle" "object (guide), at, normal" |c, _, a| { let id = a.object(c, "object")?; let f = pins::foot_at(c, id, a.point("at")?, a.point("normal")?).ok_or("Il faut le trait d'ostéotomie")?; let s = pins::draft(c, id, f)?; pins::add(c, s) };
+    "pin_slide" "Glisser une pin" "n, at, model" |c, _, a| { pins::slide(c, a.num("n")? as u32, a.flag("model"), a.point("at")?); Ok(String::new()) };
+    "pin_arm" "Bras depuis la chape" "n, object (chape), at, normal, model" |c, _, a| { let id = a.object(c, "object")?; pins::set_arm(c, a.num("n")? as u32, a.flag("model"), id, a.point("at")?, a.point("normal")?) };
+    "pin_rest" "Appui osseux" "object (os), at" |c, _, a| { let id = a.object(c, "object")?; pins::set_rest(c, id, a.point("at")?) };
+    "guide_remove" "Retirer un élément du guide" "what (Screw, Sleeve, Hole, Trim, Bar, Edge, Pin, ModelPin), n" |c, _, a| { guide::remove(c, a.get("what")?, a.num("n")? as u32); Ok(String::new()) };
+    "mask_facet" "Masquer une face" "object, tri, off" |c, _, a| { let id = a.object(c, "object")?; guide::mask_facet(c, id, a.num("tri")? as u32, !a.flag("off"))?; Ok(String::new()) };
+    "mask_change" "Modifier le masque" "object, how (Grow, Shrink, Smooth, Invert, Clear)" |c, _, a| { let id = a.object(c, "object")?; let o = c.get_mut(id).unwrap(); o.zones = guide::changed(parts::base(o), &o.zones, a.get("how")?); Ok(String::new()) };
+    "mask_intrados" "Protéger l'intrados" "object" |c, _, a| { let id = a.object(c, "object")?; let z = guide::intrados(c, id).ok_or("Aucune surface près d'un os, de dents ou d'un scan")?; c.get_mut(id).unwrap().zones = z; Ok(String::new()) };
+    "patch" "Modifier la zone masquée" "object, how (Erase, Densify, Smooth, Separate)" |c, _, a| { let id = a.object(c, "object")?; guide::patch(c, id, a.get("how")?) };
+    "copy" "Copie modifiable" "object" |c, _, a| { let id = a.object(c, "object")?; guide::copy(c, id)?; Ok(String::new()) };
     "text" "Écrire sur une pièce" "object, a [x,y,z], b [x,y,z], normal [x,y,z] ; réglages dans writing.next" |c, _, a| { let id = a.object(c, "object")?; let t = c.writing.next.clone(); parts::write(c, id, a.point("a")?, a.point("b")?, a.point("normal")?, &t) };
     "part_step_delete" "Retirer une étape d'une pièce" "object, step" |c, _, a| { let id = a.object(c, "object")?; parts::remove(c, id, a.num("step")? as u32)?; Ok(String::new()) };
     "part_check" "Vérifier une pièce" "object" |c, p, a| { let id = a.object(c, "object")?; let k = parts::check(c.get(id).unwrap(), p)?; Ok(format!("{} : {} arêtes ouvertes, {} triangles qui se croisent, {} morceau(x), {:.1} mm³, {} texte(s)", if k.ready() { "Prêt à imprimer" } else { "À corriger" }, k.open, k.crossings, k.pieces, k.volume, k.texts.len())) };
@@ -161,7 +193,7 @@ fn set(c: &mut Case, path: &str, value: Json) -> Result<String, String> {
     let (head, rest) = parts.split_first().ok_or("path vide")?;
     macro_rules! part { ($($f:ident),*) => { match *head { $(stringify!($f) => { let mut j = c.$f.save(); put(&mut j, rest, value)?; c.$f = Data::load(&j)?; })* _ => return Err(format!("Partie inconnue : {head}")) } } }
     // Surfaces are written as numbers: found again here.
-    crate::case::SHAPES.set(c.occlusion.shapes().into_iter().chain(c.splint.shapes()).map(|s| (s.0.uid, s.clone())).collect());
+    crate::case::SHAPES.set(c.occlusion.shapes().into_iter().chain(c.splint.shapes()).chain(c.guide.shapes()).map(|s| (s.0.uid, s.clone())).collect());
     let out = (|| { part!(genio, ortho, occlusion, intermediate, splint, guide, model, writing, name); Ok(()) })();
     crate::case::SHAPES.take();
     out?;
