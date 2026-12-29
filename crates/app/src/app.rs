@@ -277,6 +277,7 @@ impl App {
 
     /// Whatever was dropped or chosen: a saved case opens, the rest is imported.
     pub fn take_files(&mut self, files: Vec<PathBuf>) {
+        crate::print::close(self);
         if let Some(f) = files.iter().find(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("omfs"))) { return self.open_case(f.clone()); }
         if let Some(c) = services::import::cbct(&files) { self.ui.more.begin.cbct = Some(c); }
         self.run("Importer", services::import::everything(files));
@@ -456,6 +457,7 @@ impl eframe::App for App {
         self.sync_scan();
         self.take_snapshot();
         crate::begin::before_frame(self);
+        crate::print::before_frame(self);
         crate::bite::before_frame(self);
         crate::splints::before_frame(self);
         self.answer_calls();

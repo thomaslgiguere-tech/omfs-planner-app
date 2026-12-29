@@ -56,6 +56,7 @@ pub fn all(app: &mut App, ui: &mut Panel) {
     egui::Panel::right("panneau").resizable(true).default_size(340.0).size_range(300.0..=520.0).show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(2.0);
+            if app.ui.more.print.open { return crate::print::panels(app, ui); }
             case_panel(app, ui);
             if app.case().seg.is_some() { section(app, ui, Section::Seg, "Segmentation à vérifier", crate::begin::panel); }
             section(app, ui, Section::Objects, "Objets", objects);
@@ -124,7 +125,7 @@ fn top(app: &mut App, ui: &mut Panel) {
             let list: Vec<_> = app.case().objects.iter().filter(|o| o.visible).map(|o| (o.id, o.name.clone(), o.color)).collect();
             for (id, name, c) in list { ui.horizontal(|ui| { dot(ui, c); if ui.selectable_label(app.selected == Some(id), name).clicked() { app.selected = Some(id); app.end_sculpt(); app.redraw(); } }); }
         });
-        if app.selected.is_some() {
+        if app.selected.is_some() && !app.ui.more.print.open {
             if ui.selectable_label(app.isolated.is_some(), "Isoler").on_hover_text("Ne montrer que lui ; encore une fois pour tout revoir (/)").clicked() { app.isolate(); }
             if app.object().is_some_and(|o| !o.locked && o.movement.is_none()) && ui.selectable_label(app.show.handles, "Poignées").on_hover_text("Flèches et anneaux pour le déplacer. Au clavier : G et R").clicked() { app.show.handles = !app.show.handles; app.redraw(); }
         }
@@ -136,8 +137,9 @@ fn top(app: &mut App, ui: &mut Panel) {
                 for m in crate::app::Module::ALL { let mut on = !app.off.contains(m); if ui.checkbox(&mut on, m.label()).changed() { app.set_module(*m, on); } }
             });
             if app.can_wire() { dirty |= ui.toggle_value(&mut app.show.wire, "Maillage").on_hover_text("Arêtes des triangles, et sommets quand on s'approche (W)").changed(); }
-            dirty |= ui.toggle_value(&mut app.show.landmarks, "Repères").on_hover_text("Les garder toujours visibles. Sinon ils n'apparaissent que dans les panneaux qui s'en servent").changed();
-            if app.case().scan.is_some() {
+            let plan = !app.ui.more.print.open;
+            if plan { dirty |= ui.toggle_value(&mut app.show.landmarks, "Repères").on_hover_text("Les garder toujours visibles. Sinon ils n'apparaissent que dans les panneaux qui s'en servent").changed(); }
+            if plan && app.case().scan.is_some() {
                 let mut on = app.show.planes_3d.iter().any(|p| *p);
                 if ui.toggle_value(&mut on, "Radiographies en 3D").on_hover_text("Les trois coupes du CBCT dans la vue 3D").changed() { app.show.planes_3d = [on; 3]; dirty = true; }
                 dirty |= ui.toggle_value(&mut app.show.slices, "Coupes").on_hover_text("Les trois vues de coupe à gauche").changed();

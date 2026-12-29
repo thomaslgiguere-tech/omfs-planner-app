@@ -157,6 +157,10 @@ pub static ALL: &[Command] = commands! {
     "reinforce" "Renforcer entre deux points" "object, a, na (normale), b, nb" |c, _, a| { let id = a.object(c, "object")?; guide::add_bar(c, id, (a.point("a")?, a.point("na")?), (a.point("b")?, a.point("nb")?)) };
     "soft_bind" "Lier les tissus mous" "" |c, p, _| crate::soft::bind(c, p);
     "soft_unbind" "Délier les tissus mous" "" |c, _, _| { crate::soft::unbind(c); Ok(String::new()) };
+    "plate_add" "Mettre une pièce sur le plateau" "object" |c, _, a| { let id = a.object(c, "object")?; crate::plate::add(c, &[id])?; Ok(String::new()) };
+    "plate_test" "Mettre la pièce test sur le plateau" "" |c, _, _| { crate::plate::add_test(c)?; Ok(String::new()) };
+    "plate_remove" "Retirer une pièce du plateau" "object" |c, _, a| { let id = a.object(c, "object")?; c.plate.parts.retain(|p| p.object != id); Ok(String::new()) };
+    "plate_tilt" "Incliner une pièce du plateau" "object, angle (degrés), sideways, over (appui vers le bas)" |c, _, a| { let id = a.object(c, "object")?; crate::plate::tilt(c, id, a.num("angle")?, a.flag("sideways"), a.flag("over"))?; Ok(String::new()) };
     "model_make" "Créer le modèle" "object (scan), height mm, palate, bar, flip" |c, p, a| {
         let id = a.object(c, "object")?;
         crate::model::set(c, id, |d| { if let Ok(h) = a.num("height") { d.height = h; } for (k, v) in [("palate", &mut d.palate), ("bar", &mut d.bar), ("flip", &mut d.flip)] { if *a.0.get(k) != Json::Null { *v = a.flag(k); } } });
@@ -204,7 +208,7 @@ fn set(c: &mut Case, path: &str, value: Json) -> Result<String, String> {
     macro_rules! part { ($($f:ident),*) => { match *head { $(stringify!($f) => { let mut j = c.$f.save(); put(&mut j, rest, value)?; c.$f = Data::load(&j)?; })* _ => return Err(format!("Partie inconnue : {head}")) } } }
     // Surfaces are written as numbers: found again here.
     crate::case::SHAPES.set(c.occlusion.shapes().into_iter().chain(c.splint.shapes()).chain(c.guide.shapes()).map(|s| (s.0.uid, s.clone())).collect());
-    let out = (|| { part!(genio, ortho, occlusion, intermediate, splint, guide, model, writing, name); Ok(()) })();
+    let out = (|| { part!(genio, ortho, occlusion, intermediate, splint, guide, model, writing, plate, name); Ok(()) })();
     crate::case::SHAPES.take();
     out?;
     Ok(String::new())
@@ -229,6 +233,7 @@ pub fn state(c: &Case) -> Json {
         ("landmarks", Json::Obj(c.landmarks.iter().map(|(k, l): (&String, &Landmark)| (k.clone(), l.save())).collect())),
         ("registrations", Json::Arr(c.registrations.iter().map(|r| Json::obj([("scan", r.scan.save()), ("pairs", r.pairs.save()), ("crown_points", registration::count(&r.crowns).save()), ("points_rms", r.points_rms.save()), ("fit", r.fit.save()), ("frozen", r.frozen.save())])).collect())), ("fused", Json::Arr(c.fused.iter().map(|f| Json::obj([("teeth", f.teeth.save()), ("exact", f.exact.save()), ("note", f.note.save()), ("mean", f.mean.save()), ("p95", f.p95.save()), ("max", f.max.save())])).collect())), ("frame", c.frame.save()), ("measures", c.measures.save()), ("genio", c.genio.save()), ("ortho", c.ortho.save()), ("occlusion", c.occlusion.save()), ("splint", c.splint.save()), ("guide", c.guide.save()), ("model", c.model.save()), ("cephalometry", angles),
     ];
+    if !c.plate.parts.is_empty() { l.push(("plate", c.plate.save())); }
     if c.genio.planned { l.push(("genio_safety", Json::Arr(genio::safety(c).into_iter().map(|(n, d, m)| Json::obj([("what", n.save()), ("mm", d.save()), ("margin", m.save())])).collect()))); }
     Json::Obj(l.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }

@@ -2061,8 +2061,11 @@ dependencies = [
 name = "services"
 version = "0.2.0"
 dependencies = [
+ "crc32fast",
+ "flate2",
  "kernel",
  "plan",
+ "png",
  "rayon",
 ]
 

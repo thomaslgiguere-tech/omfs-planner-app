@@ -70,6 +70,20 @@ fn letters(text: &str) -> (Flat, [f64; 2]) {
 }
 
 /// First place met by a ray, else the nearest one: (point, normal, met).
+/// Letters `size` high standing on a flat place, `thick` mm.
+pub fn raised(text: &str, size: f64, at: DVec3, thick: f64) -> Mesh {
+    let l: Flat = letters(text).0.into_iter().map(|l| l.into_iter().map(|p| [p[0] * size, p[1] * size]).collect()).collect();
+    let l = kernel::solid::outline_even(&l);
+    let caps = kernel::solid::triangulate(&l);
+    let n = l.iter().map(Vec::len).sum::<usize>() as u32;
+    let v = |z: f64| l.iter().flatten().map(move |p| (at + DVec3::new(p[0], p[1], z)).as_vec3()).collect::<Vec<_>>();
+    let mut t: Vec<[u32; 3]> = caps.iter().map(|t| t.map(|i| i + n)).collect();
+    t.extend(caps.iter().map(|t| [t[0], t[2], t[1]]));
+    let mut first = 0;
+    for l in &l { let k = l.len() as u32; for i in 0..k { let (a, b) = (first + i, first + (i + 1) % k); t.extend([[a, b, b + n], [a, b + n, a + n]]); } first += k; }
+    Mesh::new([v(0.0), v(thick)].concat(), t)
+}
+
 fn onto(m: &Mesh, p: DVec3, n: DVec3) -> (DVec3, DVec3, bool) {
     if let Some((t, k)) = m.hit((p + n * REACH).as_vec3(), -n.as_vec3()) && (t as f64) < 2.0 * REACH { return (p + n * (REACH - t as f64), m.face_normal(k).as_dvec3(), true); }
     let q = m.nearest(p.as_vec3());

@@ -83,6 +83,7 @@ impl App {
     pub fn refresh_decor(&mut self) {
         let mut d = std::mem::take(&mut self.decor);
         d.clear();
+        if self.ui.more.print.open { crate::print::decor(self, &mut d); self.decor = d; return; }
         let version = self.editor.version;
         let case = &self.editor.case;
         let s = self.active;

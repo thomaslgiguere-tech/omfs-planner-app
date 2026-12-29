@@ -158,6 +158,7 @@ record! {
         pub guide: crate::guide::Workshop = Default::default(),
         pub model: crate::model::Model = Default::default(),
         pub soft: crate::soft::Soft = Default::default(),
+        pub plate: crate::plate::Plate = Default::default(),
         pub writing: crate::parts::Writing = Default::default(),
         pub notes: BTreeMap<String, Json> = BTreeMap::new(),
     }
@@ -247,6 +248,7 @@ impl Editor {
     pub fn commit(&mut self, label: &str, mut next: Case) {
         self.holding = false;
         crate::guide::sync(&mut next);
+        crate::plate::sync(&mut next);
         crate::soft::sync(&mut next);
         if next == self.case { return; }
         let before = std::mem::replace(&mut self.case, next);

@@ -16,6 +16,7 @@ pub struct Ui {
     pub splint: crate::splints::Ui,
     pub shop: crate::workshop::Ui,
     pub begin: crate::begin::Ui,
+    pub print: crate::print::Ui,
     /// The model whose settings changed: made again when the hand lets go.
     pub remake: Option<Id>,
     /// The skin being linked again: 1 working, 2 done.
@@ -57,6 +58,7 @@ pub fn panels(app: &mut App, ui: &mut Panel) {
     section(app, ui, Section::Model, "Création de modèle", crate::models::panel);
     section(app, ui, Section::Text, "Texte (gravure ou relief)", crate::splints::text);
     section(app, ui, Section::Guide, "Mode création (guide)", crate::workshop::panel);
+    section(app, ui, Section::Print, "Imprimer", crate::print::pick);
 }
 
 /// Decimal commas; full stops stay.

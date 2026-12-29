@@ -91,6 +91,7 @@ impl App {
                 self.run(label, act);
                 self.remote.waiting = Some(c.reply);
             }
+            "print" => { let to = a.get("path").text().ok_or("path manque")?; crate::print::export(self, to.into())?; return Ok(Some("Export lancé".into())); }
             "snapshot" => self.snapshot_to(a.get("path").text().ok_or("path manque")?.into()),
             "undo" => { self.undo(*a.get("redo") == Json::Bool(true)); return Ok(Some(self.notes.last().map_or("Rien à annuler".into(), |n| n.text.clone()))); }
             "view" => {
@@ -125,6 +126,7 @@ impl App {
             self.enter(*s);
             self.ui.scroll_to = Some(*s);
         }
+        if let Json::Bool(b) = a.get("plate") { if *b { crate::print::open(self); } else { crate::print::close(self); } }
         if *a.get("select") != Json::Null { self.selected = Some(commands::Args(a.clone()).object(self.case(), "select")?); }
         if let Json::Bool(b) = a.get("slices") { self.show.slices = *b; }
         if let Json::Bool(b) = a.get("radiographs") { self.show.planes_3d = [*b; 3]; }

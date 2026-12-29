@@ -41,6 +41,7 @@ fn settings_file() -> std::path::PathBuf {
     let base = if cfg!(target_os = "macos") { home("HOME").join("Library/Application Support") } else if cfg!(windows) { home("APPDATA") } else { home("HOME").join(".config") };
     base.join("OMFS Planner").join("reglages.json")
 }
+pub fn settings_folder() -> std::path::PathBuf { settings_file().parent().map(Into::into).unwrap_or_default() }
 pub fn settings() -> Json { std::fs::read_to_string(settings_file()).ok().and_then(|t| Json::parse(&t).ok()).unwrap_or(Json::Obj(vec![])) }
 pub fn remember(key: &str, value: Json) -> Result<(), String> {
     let Json::Obj(mut l) = settings() else { return Err("fichier de réglages illisible".into()) };

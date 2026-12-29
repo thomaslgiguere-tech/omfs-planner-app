@@ -60,6 +60,7 @@ impl App {
 
     /// Centre and radius of everything drawn.
     pub fn bounds(&self) -> (Vec3, f32) {
+        if self.ui.more.print.open { return crate::print::bounds(self); }
         let mut b = (Vec3::MAX, Vec3::MIN);
         for o in self.case().objects.iter().filter(|o| o.visible && !o.mesh.is_empty()) {
             for k in 0..8 {
@@ -74,7 +75,7 @@ impl App {
     /// First visible surface along a ray, among the objects kept.
     pub fn pick_where(&self, (o, d): (Vec3, Vec3), keep: impl Fn(&Object) -> bool) -> Option<Hit> {
         let clip = self.decor.clip;
-        self.case().objects.iter().filter(|x| x.visible && !x.mesh.is_empty() && keep(x)).filter_map(|x| {
+        self.shown().objects.iter().filter(|x| x.visible && !x.mesh.is_empty() && keep(x)).filter_map(|x| {
             let inv = x.pose.inverse();
             let (lo, ld) = (inv.transform_point3(o.as_dvec3()).as_vec3(), inv.transform_vector3(d.as_dvec3()).as_vec3());
             // What the section hides cannot be clicked.
@@ -281,7 +282,7 @@ impl App {
 
     /// Every visible surface on the graphics card.
     fn load(&mut self) {
-        let need: Vec<_> = self.editor.case.objects.iter().filter(|o| o.visible).map(|o| (o.mesh.0.clone(), Some(o.zones.0.clone()).filter(|z| z.len() == o.mesh.verts.len()), matches!(o.role, Role::Segment | Role::Guide | Role::Splint | Role::Model | Role::Screw | Role::Part) && o.mesh.tris.len() < 2_000_000))
+        let need: Vec<_> = self.shown().objects.iter().filter(|o| o.visible).map(|o| (o.mesh.0.clone(), Some(o.zones.0.clone()).filter(|z| z.len() == o.mesh.verts.len()), matches!(o.role, Role::Segment | Role::Guide | Role::Splint | Role::Model | Role::Screw | Role::Part) && o.mesh.tris.len() < 2_000_000))
             .chain(self.decor.meshes.iter().map(|m| (m.mesh.clone(), None, false))).collect();
         for (m, zones, crisp) in need {
             let key = (m.uid, zones.as_ref().map_or(0, |z| std::sync::Arc::as_ptr(z) as usize));
@@ -292,7 +293,7 @@ impl App {
 
     pub fn draw_3d(&self, target: &mut Target) {
         let key = |o: &Object| (o.mesh.uid, if o.zones.0.len() == o.mesh.verts.len() { std::sync::Arc::as_ptr(&o.zones.0) as usize } else { 0 });
-        let mut meshes: Vec<(f32, Draw)> = self.case().objects.iter().filter(|o| o.visible && !o.mesh.is_empty()).filter_map(|o| {
+        let mut meshes: Vec<(f32, Draw)> = self.shown().objects.iter().filter(|o| o.visible && !o.mesh.is_empty()).filter_map(|o| {
             let mesh = match &self.session { Some(s) if s.id == o.id => &s.gpu, _ => &self.meshes.get(&key(o))?.0 };
             let lift = if self.selected == Some(o.id) { 0.18 } else { 0.0 };
             let mut color = [0, 1, 2].map(|k| o.color[k] + (1.0 - o.color[k]) * lift).to_vec();
@@ -306,7 +307,7 @@ impl App {
         }
         meshes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let meshes: Vec<Draw> = meshes.into_iter().map(|m| m.1).collect();
-        let quads: Vec<_> = (0..3).filter(|k| self.show.planes_3d[*k]).filter_map(|k| self.slice_quad(k)).collect();
+        let quads: Vec<_> = (0..3).filter(|k| self.show.planes_3d[*k] && !self.ui.more.print.open).filter_map(|k| self.slice_quad(k)).collect();
         let mut bounds = self.bounds();
         let extra = self.decor.meshes.iter().filter(|m| !m.mesh.is_empty()).map(|m| m.pose.transform_point3(m.mesh.center()).distance(bounds.0) + (m.mesh.max - m.mesh.min).length() / 2.0 * m.pose.x_axis.length());
         bounds.1 = extra.fold(bounds.1, f32::max);
@@ -362,6 +363,7 @@ impl App {
     /// The movement being set in the open panel, or the chosen object when its handles are asked for. Nothing else has handles.
     fn movable(&self) -> Option<Movable> {
         if self.brush.is_some() || self.tool != Tool::None { return None; }
+        if self.ui.more.print.open { let o = self.shown().at(self.selected)?; return Some(Movable { id: o.id, pivot: o.pose.translation.as_vec3(), axes: AXES, slides: true }); }
         let preset = match self.active { Section::GenioMove => Some(Preset::Genio), Section::Lefort => Some(Preset::Lefort), _ => None };
         let segment = preset.and_then(|p| movement::segment(self.case(), p)).or_else(|| self.object().filter(|o| self.active == Section::Condyle && o.movement.as_ref().is_some_and(|m| m.preset.proximal())));
         if let Some(o) = segment.filter(|o| o.visible) && let Some(m) = &o.movement {
@@ -386,7 +388,7 @@ impl App {
         let l = HANDLE * self.cam.mm_per_pixel(size) * depth;
         let mut out = Vec::new();
         for (i, a) in h.axes.iter().enumerate() {
-            if h.slides && a.dot(self.cam.back()).abs() < 0.97 && let Some(p) = self.cam.project(pivot + *a * l, size) { out.push((i, vec![c, p])); }
+            if h.slides && !(i == 2 && self.ui.more.print.open) && a.dot(self.cam.back()).abs() < 0.97 && let Some(p) = self.cam.project(pivot + *a * l, size) { out.push((i, vec![c, p])); }
             let (u, w) = a.any_orthonormal_pair();
             let at = |t: f32| (u * t.cos() + w * t.sin()) * l * 0.72;
             // Front half only, so the far side does not confuse the hand.
@@ -412,6 +414,12 @@ impl App {
         let target = self.movable().map(|m| (m.id, m.pivot, m.slides)).or_else(|| self.object().map(|o| (o.id, o.movement.as_ref().map_or(o.center(), |m| movement::world(self.case(), m).transform_point3(m.pivot)).as_vec3(), !o.movement.as_ref().is_some_and(|m| m.preset.proximal()))));
         let Some((id, pivot, slides)) = target else { self.warn("Choisissez d'abord un objet"); return };
         if self.job.is_some() { return; }
+        if self.ui.more.print.open {
+            // Its height is that of its supports.
+            let Some(o) = self.shown().get(id) else { return };
+            self.grab = Some(Grab::new(Grabbed::Object(id), o.pose, pivot, kind, modal, p));
+            return;
+        }
         let o = self.case().get(id).unwrap();
         let name = o.name.clone();
         if o.movement.as_ref().is_some_and(|m| m.locked) { self.warn(format!("Le mouvement de {name} est verrouillé")); return; }
@@ -424,7 +432,7 @@ impl App {
     }
 
     fn grab_axes(&self) -> [Vec3; 3] {
-        let m = self.grab.as_ref().and_then(|g| { let Grabbed::Object(id) = g.what; self.case().get(id) }).and_then(|o| o.movement.as_ref()).and_then(|m| movement::axes(self.case(), m));
+        let m = self.grab.as_ref().and_then(|g| { let Grabbed::Object(id) = g.what; self.shown().get(id) }).and_then(|o| o.movement.as_ref()).and_then(|m| movement::axes(self.case(), m));
         // As in Blender the keys X, Y, Z follow the patient's own directions: left, back, up.
         m.map_or([Vec3::X, Vec3::Y, Vec3::Z], |a| [a.x_axis, a.y_axis, a.z_axis].map(|a| a.as_vec3()))
     }
@@ -435,6 +443,7 @@ impl App {
         let (Grabbed::Object(id), start, c) = (g.what, g.start, g.pivot.as_dvec3());
         let q = DQuat::from_xyzw(q.x as f64, q.y as f64, q.z as f64, q.w as f64).normalize();
         let to = DAffine3::from_translation(t.as_dvec3() + c) * DAffine3::from_quat(q) * DAffine3::from_translation(-c) * start;
+        if self.ui.more.print.open { return crate::print::place(self, id, to); }
         let seating = self.active == Section::Occlusion;
         self.slide("Déplacer", |case| {
             if seating { plan::occlusion::hold_start(case, id); }
@@ -705,6 +714,8 @@ impl App {
             Key::S if m.command => return self.save(m.shift),
             Key::O if m.command => return crate::panels::ask_files(self),
             Key::W => { self.show.wire = !self.show.wire; self.panes[3].dirty = true; return; }
+            _ if self.ui.more.print.open && matches!(key, Key::H | Key::Slash) => return,
+            Key::X | Key::Delete if self.ui.more.print.open => return crate::print::remove(self),
             Key::H if m.alt => { self.isolated = None; self.now("Tout montrer", |c| { for o in &mut c.objects { o.visible = true; } Ok(()) }); return; }
             Key::H => {
                 let Some(id) = self.selected else { return };
@@ -732,7 +743,7 @@ impl App {
             Key::Num5 => { self.cam.ortho = !self.cam.ortho; self.cam.auto_ortho = false; self.anim = None; self.panes[3].dirty = true; return; }
             Key::Home => base.framed(self.bounds(), size),
             Key::Period => {
-                let Some(o) = self.object() else { return };
+                let Some(o) = self.shown().at(self.selected) else { return };
                 base.framed((o.center().as_vec3(), (o.mesh.max - o.mesh.min).length() / 2.0), size)
             }
             Key::C => {
@@ -748,7 +759,7 @@ impl App {
     /// Blender's axis views, turned with the patient's frame once it is built.
     pub fn facing(&self, base: Camera, axis: Axis) -> Camera {
         let mut c = base.axis(axis);
-        if let Some(f) = self.case().frame { c.rot = (Quat::from_mat3(&f.matrix3.as_mat3()) * c.rot).normalize(); }
+        if let Some(f) = self.shown().frame { c.rot = (Quat::from_mat3(&f.matrix3.as_mat3()) * c.rot).normalize(); }
         c
     }
 
@@ -872,7 +883,7 @@ impl App {
     pub fn central(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
             let all = ui.available_rect_before_wrap();
-            let slices = self.show.slices && self.case().scan.is_some();
+            let slices = self.show.slices && self.case().scan.is_some() && !self.ui.more.print.open;
             let (w, h, gap) = (if slices { (all.width() * 0.27).round() } else { 0.0 }, all.height() / 3.0, 2.0);
             let mut rects: [Option<Rect>; 4] = std::array::from_fn(|k| (slices).then(|| Rect::from_min_size(all.min + vec2(0.0, h * k as f32), vec2(w - gap, h - gap))));
             rects[3] = Some(Rect::from_min_max(all.min + vec2(w, 0.0), all.max));

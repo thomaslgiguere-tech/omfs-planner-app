@@ -8,3 +8,6 @@ license.workspace = true
 kernel = { path = "../kernel" }
 plan = { path = "../plan" }
 rayon.workspace = true
+flate2.workspace = true
+crc32fast = "1"
+png = "0.18.1"
