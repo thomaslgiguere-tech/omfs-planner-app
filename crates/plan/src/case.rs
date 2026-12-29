@@ -155,6 +155,7 @@ record! {
         pub splint: crate::splint::Splints = Default::default(),
         pub guide: crate::guide::Workshop = Default::default(),
         pub model: crate::model::Model = Default::default(),
+        pub soft: crate::soft::Soft = Default::default(),
         pub writing: crate::parts::Writing = Default::default(),
         pub notes: BTreeMap<String, Json> = BTreeMap::new(),
     }
@@ -244,6 +245,7 @@ impl Editor {
     pub fn commit(&mut self, label: &str, mut next: Case) {
         self.holding = false;
         crate::guide::sync(&mut next);
+        crate::soft::sync(&mut next);
         if next == self.case { return; }
         let before = std::mem::replace(&mut self.case, next);
         self.push(label, before);
@@ -260,10 +262,13 @@ impl Editor {
     pub fn drag(&mut self, label: &str, change: impl FnOnce(&mut Case)) {
         let before = self.case.clone();
         change(&mut self.case);
+        crate::soft::sync(&mut self.case);
         if self.case == before { return; }
         if self.holding && self.undo.last().is_some_and(|u| u.0 == label) { self.redo.clear(); self.version += 1; } else { self.push(label, before); }
         self.holding = true;
     }
+    /// The skin had to be linked again in the background: bring it up to date, without a step to undo.
+    pub fn soften(&mut self) { if crate::soft::sync(&mut self.case) { self.version += 1; } }
     /// The parts are made again once the hand lets go, not at every small change.
     pub fn release(&mut self) { if std::mem::take(&mut self.holding) && crate::guide::sync(&mut self.case) { self.version += 1; } }
 

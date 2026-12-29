@@ -444,6 +444,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.frame += 1;
         self.poll();
+        crate::more::relink(self);
         while let Ok((then, files)) = self.chosen.1.try_recv() { then(self, files); }
         if let Ok(wrong) = self.check.try_recv() { if !wrong.is_empty() { self.warn("Le moteur de coupe se trompe sur cet ordinateur : les coupes sont bloquées"); } self.engine = Some(wrong); }
         if !self.waiting.is_empty() && self.job.is_none() { let f = std::mem::take(&mut self.waiting); self.take_files(f); }

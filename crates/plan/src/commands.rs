@@ -155,6 +155,8 @@ pub static ALL: &[Command] = commands! {
     "fixation_hole" "Trou de fixation" "object, at, normal" |c, _, a| { let id = a.object(c, "object")?; guide::add_fixation(c, id, a.point("at")?, a.point("normal")?) };
     "irrigation_hole" "Trou d'irrigation" "object, a, b" |c, _, a| { let id = a.object(c, "object")?; guide::add_irrigation(c, id, a.point("a")?, a.point("b")?) };
     "reinforce" "Renforcer entre deux points" "object, a, na (normale), b, nb" |c, _, a| { let id = a.object(c, "object")?; guide::add_bar(c, id, (a.point("a")?, a.point("na")?), (a.point("b")?, a.point("nb")?)) };
+    "soft_bind" "Lier les tissus mous" "" |c, p, _| crate::soft::bind(c, p);
+    "soft_unbind" "Délier les tissus mous" "" |c, _, _| { crate::soft::unbind(c); Ok(String::new()) };
     "model_make" "Créer le modèle" "object (scan), height mm, palate, bar, flip" |c, p, a| {
         let id = a.object(c, "object")?;
         crate::model::set(c, id, |d| { if let Ok(h) = a.num("height") { d.height = h; } for (k, v) in [("palate", &mut d.palate), ("bar", &mut d.bar), ("flip", &mut d.flip)] { if *a.0.get(k) != Json::Null { *v = a.flag(k); } } });

@@ -17,6 +17,8 @@ pub struct Ui {
     pub shop: crate::workshop::Ui,
     /// The model whose settings changed: made again when the hand lets go.
     pub remake: Option<Id>,
+    /// The skin being linked again: 1 working, 2 done.
+    linking: Arc<std::sync::atomic::AtomicU8>,
     /// Scan whose distance map is shown.
     pub map: Option<Id>,
     map_kept: Option<(u64, Id, Vec<(Arc<Mesh>, [f32; 4])>)>,
@@ -149,5 +151,48 @@ pub fn look_at(app: &mut App, id: Id) {
 }
 
 pub fn new_case(_app: &mut App, _ui: &mut Panel) {}
-pub fn soft(_app: &mut App, _ui: &mut Panel) {}
+
+/// The skin that follows the bone: linked once, then live.
+pub fn soft(app: &mut App, ui: &mut Panel) {
+    use plan::soft;
+    if soft::skin(app.case()).is_none() { return; }
+    boxed(ui, "Tissus mous", |ui| {
+        let Some(id) = soft::made(app.case()).map(|o| o.id) else {
+            if ui.add_enabled(app.job.is_none(), plan_button("Lier les tissus mous")).on_hover_text("La peau suivra les segments, selon les rapports tissus mous / os de la littérature. La peau du patient ne change pas").clicked() { app.run("Lier les tissus mous", Box::new(soft::bind)); }
+            return;
+        };
+        let own = soft::skin(app.case()).unwrap().id;
+        ui.horizontal(|ui| {
+            for (i, name, tip) in [(id, "Prédits", "La peau après les mouvements"), (own, "Profil préop", "La peau d'origine, en bleu clair transparent")] {
+                let seen = app.case().get(i).unwrap().visible;
+                if toggle(ui, seen, name).on_hover_text(tip).clicked() { app.now("Montrer ou cacher", |c| { c.get_mut(i).unwrap().visible = !seen; Ok(()) }); }
+            }
+            if ui.button("Vue de profil").on_hover_text("Coupe au milieu du visage : les deux profils se lisent").clicked() { profile(app); }
+        });
+        ui.horizontal(|ui| {
+            if ui.small_button("Délier").on_hover_text("Remet la peau d'origine seule").clicked() { app.now("Délier les tissus mous", |c| { soft::unbind(c); Ok(()) }); }
+            help(ui, "Estimation : à interpréter avec prudence.");
+        });
+    });
+}
+fn profile(app: &mut App) {
+    use plan::section::{Plane, Section as Cut, view};
+    app.ui.section = Cut { on: true, plane: Plane::Sagittal, use_frame: true, offset: 0.0, contours: true, show_plane: false, ..app.ui.section.clone() };
+    let Some(r) = view(app.case(), &app.ui.section) else { return };
+    let mut to = app.cam.framed(app.bounds(), app.view_size());
+    (to.rot, to.ortho, to.auto_ortho) = (kernel::glam::Quat::from_mat3(&r.as_mat3()).normalize(), true, true);
+    app.go(to);
+}
+/// The link is not in the file: found again out of the way, as soon as it is missing.
+pub fn relink(app: &mut App) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let busy = app.ui.more.linking.clone();
+    if app.job.is_some() || busy.load(SeqCst) == 1 { return; }
+    if busy.swap(0, SeqCst) == 2 { app.editor.soften(); app.redraw(); }
+    if !plan::soft::waiting(app.case()) { return; }
+    busy.store(1, SeqCst);
+    let (case, ctx) = (app.case().clone(), app.ctx.clone());
+    std::thread::spawn(move || { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plan::soft::prepare(&case, &kernel::Progress::default()))); busy.store(2, SeqCst); ctx.request_repaint(); });
+}
+
 pub fn guide_follows(app: &mut App, ui: &mut Panel, segment: Id) { crate::workshop::follows(app, ui, segment); }
