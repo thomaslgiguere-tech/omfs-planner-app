@@ -1,6 +1,7 @@
 # Plan de construction
 
-Version 1, 2026-12-28. **À réviser par le chirurgien.** `plan.md` dit où on va et pourquoi ; ce document dit dans quel
+Version 2, 2026-12-29. **Étapes 1 à 7 construites, à essayer par le chirurgien** : ce qui manque ou reste à prouver est dans
+`journal.md` et dans la colonne Statut de `registre.md`. `plan.md` dit où on va et pourquoi ; ce document dit dans quel
 ordre on bâtit, morceau par morceau, et comment on prouve chaque morceau. Mêmes numéros d'étape que `plan.md`.
 
 ## En une page
@@ -45,7 +46,7 @@ Un seul dépôt, cinq parties. Une partie ne connaît que celles qui sont au-des
 | `kernel` | Géométrie et calculs : maillages entrent, maillages et chiffres sortent | Fenêtre, fichiers de cas, vocabulaire d'un cas |
 | `plan` | Le cas : objets, rôles, repères, segments, recettes, commandes, valeurs par défaut, fichier `.omfs` | Fenêtre |
 | `services` | DICOM, IA, PrusaSlicer, UVtools : lancés à part, avec progression et arrêt | Fenêtre |
-| `cli` | Les mêmes opérations en ligne de commande, pour les tests et les longs calculs | |
+| `cli` | Pas encore fait : les tests passent par le noyau et le serveur MCP | |
 | `app` | Fenêtre, panneaux, outils à la souris, dessin 3D | Tout calcul géométrique |
 
 S'ajoute `parite/` : les scripts qui font produire le corrigé par Blender 5.2.2 et l'add-on (section 4).

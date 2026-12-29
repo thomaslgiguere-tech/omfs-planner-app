@@ -1,6 +1,6 @@
 # Plan de création du logiciel
 
-Version 2, 2026-12-28, avec les réponses du chirurgien (section 12). Les choix marqués *(proposé)* ne sont pas décidés.
+Version 3, 2026-12-29 : étape 1 réussie, étapes 2 à 7 construites et à essayer (`journal.md`). Avec les réponses du chirurgien (section 12). Les choix marqués *(proposé)* ne sont pas décidés.
 
 ## 1. Le but
 
@@ -64,7 +64,14 @@ Existence, version et licence vérifiées sur crates.io le 2026-12-28. Seul Mani
 | wgpu (la version exigée par egui) | Vue 3D : Metal sur Mac, DirectX ou Vulkan sur Windows | MIT ou Apache 2.0 |
 | manifold3d 0.5 (bibliothèque Manifold 4.0.0) | Booléens | Apache 2.0 |
 | parry3d 0.31 | Rayons, point le plus proche | Apache 2.0 |
-| dicom 0.10 | Lecture du CBCT | MIT ou Apache 2.0 |
+| rayon 1.12 | Calculs répartis sur tous les cœurs | MIT ou Apache 2.0 |
+| glam 0.33, bytemuck 1.25 | Vecteurs ; envoi des surfaces à la carte graphique | MIT ou Apache 2.0 ; aussi Zlib pour bytemuck |
+| flate2 1.2, crc32fast 1 | Compression du fichier de cas et des images | MIT ou Apache 2.0 |
+| png 0.18 | Captures, fichiers d'impression | MIT ou Apache 2.0 |
+| skrifa 0.49, epaint_default_fonts 0.38 | Contours des lettres gravées ; police de l'application | MIT ou Apache 2.0 ; polices : OFL 1.1 et licence Ubuntu |
+| pollster 1.0, winit 0.30 | Attente de la carte graphique ; Cmd+Q sur Mac (déjà dans egui) | Apache 2.0 ou MIT ; Apache 2.0 |
+
+La lecture du CBCT, de JSON et du zip est écrite par nous : `dicom`, `serde` et `zip` n'ont pas été nécessaires.
 
 - **IA** : elle reste en Python, dans un programme séparé, comme maintenant. La passer en Rust (ONNX) se regardera plus tard.
 - **Grilles de distance** : Blender utilise OpenVDB. Rien d'équivalent et d'éprouvé trouvé en Rust ; à écrire nous-mêmes
@@ -224,3 +231,20 @@ de la distribuer pour un usage clinique. Rien ici n'est un avis juridique.
 | 3 | Windows | Quand on veut ; il a une machine virtuelle |
 | 4 | Première chirurgie complète | Génioplastie, comme pour l'add-on |
 | 5 | Glisser sur un segment | Tourne la vue. Dans le doute, faire comme dans Blender |
+
+## 13. Modules et mises à jour
+
+Demandé par le chirurgien le 2026-12-28 : un cœur simple et des modules, comme les add-ons de Blender.
+
+**Modules** *(construit)* : ils sont tous dans la même application et se cochent dans « Modules ». Décocher un module cache ses
+panneaux, sans toucher au cas. De vrais add-ons séparés, écrits par d'autres, sont possibles plus tard, mais ils demandent une
+interface stable et une façon de vérifier leur origine. Module envisagé : Implants.
+
+**Mises à jour par Git** *(proposé, rien n'est publié)* :
+1. on pousse une version étiquetée (par exemple `v0.3.0`) sur GitHub ;
+2. GitHub fabrique l'application pour Mac et pour Windows, puis passe les tests ;
+3. l'application affiche « Nouvelle version » et l'installe quand on accepte ; les cas ne bougent pas.
+
+La différence avec Blender : l'add-on est du Python lu tel quel, alors que Rust doit être compilé, d'où l'étape 2.
+**À régler avant** : le dépôt GitHub (public ou privé), la signature Apple et Windows (payante), et l'accord du chirurgien, car vérifier
+s'il y a une nouvelle version est une connexion à Internet. Elle n'enverrait rien du cas.

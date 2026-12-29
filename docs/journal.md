@@ -1,14 +1,79 @@
 # Journal : à vérifier ensemble
 
-Ce que j'ai décidé seul, et ce que je pense que tu voudras ajuster. Une ligne par point.
-Réponds dans l'ordre, en quelques mots : « ok », « plutôt comme ça », « non ».
+Construit seul dans la nuit du 28 au 29 décembre 2026. Réponds par numéro, en quelques mots : « 4 ok », « 12 plutôt comme ça », « 20 non ».
+Tout ce qui n'est pas commenté reste comme c'est.
 
-## Questions qui attendent ta réponse
+## A. Questions qui attendent ta réponse
 
-- [ ] **Os mal fermés** : je propose « toujours fermé, avec les bouchons affichés » au lieu de « même état que Blender ». `CLAUDE.md` n'est pas changé.
-- [ ] **Marges à faire valider par un superviseur** : 4 mm du nerf, 3 mm des racines, 0,5 mm d'erreur de superposition.
-- [ ] **Cas de travail** : les champs du nom, du dossier et de la naissance sont remplis dans les fichiers DICOM. Sont-ils réels ?
+- [ ] **1. Os mal fermés** : je propose « toujours fermé, avec les bouchons affichés » au lieu de « même état que Blender ». L'application fait déjà ainsi ; la règle de `CLAUDE.md` n'est pas changée.
+- [ ] **2. Marges à faire valider par un superviseur** : 4 mm du nerf, 3 mm des racines, 0,5 mm d'erreur de superposition. Aussi les ratios des tissus mous, tirés de l'add-on.
+- [ ] **3. Cas de travail** : les champs du nom, du dossier et de la naissance sont remplis dans les fichiers DICOM. Sont-ils réels ?
+- [ ] **4. Vis trop proche d'une racine ou du nerf** : pas d'alerte pour l'instant, comme dans l'add-on. Je recommande de l'ajouter en premier.
+- [ ] **5. État dans `CLAUDE.md`** : il dit encore « étape 1, pas de code d'application ». Je le mets à jour ?
+- [ ] **6. Mises à jour par Git** : le plan est écrit (`plan.md`, section 13), rien n'est publié. Il faudra ton accord et un dépôt GitHub.
 
-## Choix faits seul pendant la construction
+## B. À essayer en premier
 
-## Pas encore vérifié
+- [ ] **7.** Glisser le dossier du cas dans la fenêtre : tout s'importe, les noms passent en français, peau, voies aériennes et vertèbres restent cachées.
+- [ ] **8.** « Radiographies en 3D » et « Repères » en haut à droite ; « Modules » cache les groupes de panneaux dont tu ne te sers pas.
+- [ ] **9.** Une génioplastie, puis son guide, du trait jusqu'à l'export.
+- [ ] **10.** Un Le Fort, l'occlusion, puis les deux splints.
+
+## C. Affichage : est-ce assez dégagé ?
+
+- [ ] **11.** Seul le panneau en cours montre ses poignées, points et tableaux. Les autres panneaux ouverts ne montrent rien.
+- [ ] **12.** Les poignées d'un objet sont cachées par défaut ; G et R marchent toujours. Bouton « Poignées » pour les voir.
+- [ ] **13.** Une fois l'occlusion validée : ressorts, carte, fantôme et empreintes quittent la vue. Pareil pour les points d'un splint terminé.
+- [ ] **14.** Un clic traverse les objets verrouillés ; un clic à côté (8 pixels ou moins) prend la surface voisine.
+- [ ] **15.** Pendant les arrêts de la BSSO, la vue passe de profil et la mandibule se cache. Trop brusque ?
+- [ ] **16.** Le tableau du mouvement couvre le bas à droite de la vue. Le rendre plus étroit, ou déplaçable ?
+- [ ] **17.** Le ressort central s'appelle « Midline », comme dans l'add-on. Le traduire ?
+
+## D. Différences voulues avec l'add-on
+
+- [ ] **18.** Pas de bouton Méga Boolean : la pièce se refait dès que tu lâches la souris. Les trous gagnent toujours.
+- [ ] **19.** Manchons, bord de coupe et butées des pins suivent la vis ou le trait tout seuls.
+- [ ] **20.** L'intrados est protégé à 100 % dès qu'on sculpte un guide ou un splint. Changer l'épaisseur après la sculpture oblige à « Revenir à la coque ».
+- [ ] **21.** « Modifier une zone » (en violet) remplace la sélection de faces du mode Édition.
+- [ ] **22.** Un renfort qui dépasserait le bord de la pièce est refusé, avec la raison.
+- [ ] **23.** Occlusion : pas de copie de l'arcade. L'empreinte du haut bouge elle-même, sa place d'origine est gardée. Après le report sur l'os, seules les dents du CBCT suivent les segments.
+- [ ] **24.** Le Fort segmentaire sans dents du CBCT : 3 traits de plus sont proposés derrière les dernières molaires ; retire-les au besoin.
+- [ ] **25.** Le bloc du splint ne se replie plus sur lui-même dans une arcade serrée, contrairement à l'add-on. Il peut rester un petit pli du côté de la langue.
+- [ ] **26.** Splint : la marge de 0,9 mm par défaut est trop mince pour des trous de fils de 1,5 mm ou un texte gravé de 0,5 mm. Environ 3,5 mm règle les deux. Changer la valeur par défaut ?
+- [ ] **27.** Tissus mous : une « Peau prédite » suit les segments ; celle du patient ne change jamais.
+- [ ] **28.** Impression : les pièces du plateau suivent le plan sans bouton ; une empreinte brute est refusée, c'est son modèle qui s'imprime.
+- [ ] **29.** Une structure cachée au moment de « Valider » la segmentation n'est pas gardée, comme dans l'add-on.
+- [ ] **30.** Texte : police de l'application, pas celle de Blender.
+- [ ] **31.** Fermer (Cmd+Q aussi) demande s'il faut enregistrer. Une copie du travail se fait toutes les 2 minutes et se propose après une panne. Elle reste sur cet ordinateur et s'efface une fois le cas enregistré. En échange, Cmd+H (masquer) ne marche plus.
+
+## E. Limites connues
+
+- [ ] **32.** Modèles dentaires : la vérification peut dire « À corriger » pour quelques triangles qui se croisent. Sur le cas d'essai : 2 en haut, venus de l'empreinte ; 32 en bas, dont 14 de l'empreinte et 18 de plis minuscules du socle.
+- [ ] **33.** Une coque posée sur des alvéoles ou un foramen peut se croiser : « Refaire le maillage ».
+- [ ] **34.** Assise de l'occlusion : 0,3 à 0,7 mm d'écart avec l'add-on quand il n'y a que 3 ressorts, car l'add-on tire ses points au hasard.
+- [ ] **35.** Supports d'impression : environ 4 % de moins que l'add-on.
+- [ ] **36.** Séparer le Le Fort prend 9 s, la BSSO 3,4 s, en arrière-plan. Mémoire avec le vrai cas : 1,9 à 2,4 Go.
+- [ ] **37.** Ouvrir une segmentation alors que des os STL sont déjà là superpose les deux.
+- [ ] **38.** Double-cliquer un fichier `.omfs` dans le Finder n'ouvre pas encore l'application : passe par « Ouvrir » ou glisse-le.
+- [ ] **39.** Manque par rapport à l'add-on : le cylindre libre ajustable (manchons et trous le sont), la simplification de maillage, l'export d'un cas `.blend`.
+
+## F. Pas encore vérifié
+
+- [ ] **40.** Les fenêtres « Choisir un fichier » et « Enregistrer sous » du Mac : je ne peux pas les cliquer moi-même.
+- [ ] **41.** Lancer l'IA depuis le bouton « Démarrer » : le programme a été appelé, pas ce bouton.
+- [ ] **42.** Contrôle du bite avec un vrai STL Bite : essayé sur des arcades synthétiques seulement.
+- [ ] **43.** Tissus mous et atelier de guides : essayés sur le vrai cas, sans comparer les chiffres avec Blender.
+- [ ] **44.** Un deuxième patient. Tout a été essayé sur un seul cas.
+- [ ] **45.** Une vraie impression : le fichier `.goo` est relu et contrôlé, rien n'a été imprimé.
+- [ ] **46.** Splint final d'un cas segmentaire ; fabriquer un splint allégé en vrai.
+- [ ] **47.** Trackpad et souris : les gestes de cette nuit étaient simulés.
+- [ ] **48.** Un vrai PC Windows, avant l'étape 8.
+
+## G. Idées pour la suite
+
+- [ ] **49.** Superposer les empreintes sans cliquer de paires : ça a marché dans un essai.
+- [ ] **50.** Double-cliquer une coupe pour l'agrandir.
+- [ ] **51.** Montrer en 3D où une pièce manque de supports ; poser un support à la main.
+- [ ] **52.** Un seul modèle pour une arcade coupée en segments.
+- [ ] **53.** Un module Implants.
+- [ ] **54.** Tracer plus facilement le côté lingual de la BSSO.
