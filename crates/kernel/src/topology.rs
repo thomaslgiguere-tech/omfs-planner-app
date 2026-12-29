@@ -127,7 +127,8 @@ pub fn rims(tris: &[Tri]) -> Vec<Vec<u32>> {
     out
 }
 
-/// Blender's Smooth modifier: every vertex goes a part of the way to the mean of its neighbours, several times.
+/// Every vertex goes a part of the way to the mean of its neighbours, several times. (Blender's Smooth modifier with a
+/// factor f does half of f: it aims at the middles of the edges.)
 /// `weight`: 0 keeps the vertex exactly where it is.
 pub fn smooth(m: &Mesh, factor: f32, times: usize, weight: impl Fn(u32) -> f32 + Sync) -> Mesh {
     let around = neighbours(m.verts.len(), &m.tris);

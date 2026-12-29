@@ -19,8 +19,8 @@ use std::time::Instant;
 
 /// The panels, in the add-on's order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Section { Case, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Print, Assistant }
-impl Section { pub const ALL: [Section; 21] = { use Section::*; [Case, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Print, Assistant] }; }
+pub enum Section { Case, Seg, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Print, Assistant }
+impl Section { pub const ALL: [Section; 22] = { use Section::*; [Case, Seg, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Print, Assistant] }; }
 
 plan::choices! {
     /// Parts of the application one can do without. What is not in one of them is always there.
@@ -35,7 +35,7 @@ impl Section {
             Registration | Intermediate | Occlusion | Splint => Module::Occlusion,
             Model => Module::Model,
             Guide | Text => Module::Guide,
-            Case | Objects | View | Analysis | Landmarks | Frame | Print | Assistant => return None,
+            Case | Seg | Objects | View | Analysis | Landmarks | Frame | Print | Assistant => return None,
         })
     }
 }
@@ -44,7 +44,7 @@ pub enum After { Commit, Opened(PathBuf), Saved(PathBuf, u64) }
 pub struct Job { pub label: String, pub progress: Arc<Progress>, rx: Receiver<Result<(Case, String), String>>, pub started: Instant, after: After }
 
 /// Files chosen in the computer's own window, and what to do with them.
-type Chosen = Box<dyn FnOnce(&mut App, Vec<PathBuf>) + Send>;
+pub type Chosen = Box<dyn FnOnce(&mut App, Vec<PathBuf>) + Send>;
 
 /// The object under the brushes: strokes are undone one by one, then the whole becomes one step.
 /// Or the zone being painted on an object whose shape is never touched.
@@ -115,7 +115,7 @@ pub struct App {
     pub resize: Option<Dial>,
     pub zone: Option<Zone>,
     pub job: Option<Job>,
-    chosen: (Sender<(Chosen, Vec<PathBuf>)>, Receiver<(Chosen, Vec<PathBuf>)>),
+    pub chosen: (Sender<(Chosen, Vec<PathBuf>)>, Receiver<(Chosen, Vec<PathBuf>)>),
     pub notes: Vec<Note>,
     check: Receiver<Vec<String>>,
     /// The cutting engine's own check at start: `Some(empty)` = right.
@@ -277,6 +277,7 @@ impl App {
     /// Whatever was dropped or chosen: a saved case opens, the rest is imported.
     pub fn take_files(&mut self, files: Vec<PathBuf>) {
         if let Some(f) = files.iter().find(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("omfs"))) { return self.open_case(f.clone()); }
+        if let Some(c) = services::import::cbct(&files) { self.ui.more.begin.cbct = Some(c); }
         self.run("Importer", services::import::everything(files));
     }
 
@@ -452,6 +453,7 @@ impl eframe::App for App {
         dropped.append(&mut self.dropped_test);
         if !dropped.is_empty() { self.take_files(dropped); }
         self.sync_scan();
+        crate::begin::before_frame(self);
         crate::bite::before_frame(self);
         crate::splints::before_frame(self);
         self.answer_calls();

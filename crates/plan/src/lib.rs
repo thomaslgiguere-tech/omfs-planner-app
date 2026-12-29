@@ -24,6 +24,7 @@ pub mod registration;
 pub mod seating;
 pub mod segments;
 pub mod section;
+pub mod seg;
 pub mod soft;
 pub mod splint;
 pub mod text;

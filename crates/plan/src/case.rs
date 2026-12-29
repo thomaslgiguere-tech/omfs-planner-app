@@ -142,6 +142,8 @@ record! {
         pub next: Id = 1,
         pub objects: Vec<Object> = vec![],
         pub scan: Option<Scan> = None,
+        /// A segmentation being checked. Never in the file.
+        pub seg: Option<crate::seg::Seg> = None,
         pub landmarks: BTreeMap<String, Landmark> = BTreeMap::new(),
         /// Axes of the clinical frame: columns left, posterior, up; origin at nasion.
         pub frame: Option<DAffine3> = None,

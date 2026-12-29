@@ -19,6 +19,8 @@ pub enum Tool {
     Pair(Id),
     /// Two points an occlusal spring brings together, by its name.
     Spring(String),
+    /// A badly labelled piece of a segmentation.
+    Piece,
     /// Cuts between the teeth, chosen on their lines.
     Cuts,
     /// How far the splint covers the teeth; the cap's line; holes for the wire.
@@ -63,6 +65,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
         Tool::Cover | Tool::Curve => app.pick_where(ray, |o| crate::splints::can_aim(app, o.id)),
         Tool::Wire => { let id = plan::splint::current(app.case(), app.selected)?.id; app.pick_where(ray, |o| o.id == id) }
         Tool::Text(id, _) => app.pick_where(ray, |o| o.id == *id),
+        Tool::Piece => app.pick_where(ray, |o| app.case().seg.as_ref().is_some_and(|s| s.index(o.id).is_some())),
         t if t.workshop() => crate::workshop::aim(app, p),
         _ => app.pick(p),
     }
@@ -85,6 +88,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
 pub fn click(app: &mut App, h: Hit) {
     match app.tool.clone() {
         Tool::None | Tool::Cuts => {}
+        Tool::Piece => crate::begin::click(app, h.object, h.at),
         Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest => crate::workshop::click(app, h),
         Tool::Cover | Tool::Curve | Tool::Wire | Tool::Text(..) => crate::splints::click(app, h),
         Tool::Spring(key) => if app.now("Ressort", |c| occlusion::click(c, &key, h.at)).is_some() && occlusion::starts(app.case(), &key) {
@@ -144,6 +148,7 @@ pub fn prompt(app: &App) -> Option<String> {
     Some(match &app.tool {
         Tool::None => return None,
         t if t.workshop() => return crate::workshop::prompt(app),
+        Tool::Piece => { let to = app.ui.more.begin.target.map_or("il disparaîtra".into(), |k| format!("il ira à « {} »", plan::seg::STRUCTURES[k].0)); format!("Cliquez le morceau mal étiqueté : {to}   ·   Échap : terminer") }
         Tool::Cover => "Points de couverture : cliquez jusqu'où la gouttière descend, sur les deux arcades   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
         Tool::Curve => "Courbe d'arcade : cliquez les cuspides d'un bout à l'autre   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
         Tool::Wire => "Trous pour fil : cliquez dans le débord vers la joue   ·   Retour : enlever le dernier   ·   Échap : terminer".into(),

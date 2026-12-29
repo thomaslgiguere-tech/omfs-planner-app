@@ -15,6 +15,7 @@ pub struct Ui {
     pub bite: crate::bite::Ui,
     pub splint: crate::splints::Ui,
     pub shop: crate::workshop::Ui,
+    pub begin: crate::begin::Ui,
     /// The model whose settings changed: made again when the hand lets go.
     pub remake: Option<Id>,
     /// The skin being linked again: 1 working, 2 done.
@@ -150,7 +151,6 @@ pub fn look_at(app: &mut App, id: Id) {
     app.go(to);
 }
 
-pub fn new_case(_app: &mut App, _ui: &mut Panel) {}
 
 /// The skin that follows the bone: linked once, then live.
 pub fn soft(app: &mut App, ui: &mut Panel) {

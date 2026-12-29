@@ -64,11 +64,24 @@ fn put(case: &mut Case, path: &Path, m: Mesh) {
     }
 }
 
+/// Images of a CBCT, one file per slice; and volumes in one file.
+fn images(files: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) { files.iter().filter(|f| !is_mesh(f) && !["zip", "omfs", "json", "blend", "blend1", "txt", "csv", "pdf", "png", "jpg"].contains(&ext(f).as_str())).cloned().partition(|f| ext(f) != "nrrd") }
+fn is_series(l: &[PathBuf]) -> bool { l.len() >= 10 || l.iter().any(|f| ["dcm", "dicom"].contains(&ext(f).as_str())) }
+fn is_segmentation(f: &Path) -> bool { let s = stem(f).to_lowercase(); s.ends_with(".seg") || s.ends_with("_probabilites") }
+
+/// Where the CBCT among these files is, for the programs that read it themselves: a file, or the folder of a series.
+pub fn cbct(paths: &[PathBuf]) -> Option<PathBuf> {
+    let (series, nrrd) = images(&files_of(paths));
+    if !is_series(&series) { return nrrd.into_iter().find(|f| !is_segmentation(f)); }
+    let first = series[0].parent()?;
+    first.ancestors().find(|a| series.iter().all(|f| f.starts_with(a))).map(Path::to_path_buf)
+}
+
 /// The CBCT among these files. Segmentations and probability maps are not images.
 fn volume(files: &[PathBuf], p: &Progress) -> Option<Result<kernel::volume::Volume, String>> {
-    let (nrrd, rest): (Vec<_>, Vec<_>) = files.iter().filter(|f| !["zip", "omfs", "json", "blend", "blend1", "txt", "csv", "pdf", "png", "jpg"].contains(&ext(f).as_str())).cloned().partition(|f| ext(f) == "nrrd");
-    if rest.len() >= 10 || rest.iter().any(|f| ["dcm", "dicom"].contains(&ext(f).as_str())) { return Some(crate::dicom::read(&rest, p)); }
-    let f = nrrd.iter().find(|f| !["seg", "probabilites"].iter().any(|w| stem(f).to_lowercase().ends_with(w)))?;
+    let (rest, nrrd) = images(files);
+    if is_series(&rest) { return Some(crate::dicom::read(&rest, p)); }
+    let f = nrrd.iter().find(|f| !is_segmentation(f))?;
     p.say("Lecture du CBCT");
     Some(std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| kernel::volume::read_nrrd(&b)))
 }
@@ -92,6 +105,12 @@ pub fn everything(paths: Vec<PathBuf>) -> Action {
             Some(Err(e)) => problems.push(format!("CBCT : {e}")),
             None => {}
         }
+        // The same bones as surfaces win: they were already checked.
+        if let Some(f) = others.iter().find(|f| ext(f) == "nrrd" && is_segmentation(f)) {
+            let bones = meshes.iter().any(|m| matches!(naming(m).1, Role::Bone));
+            if bones { problems.push("segmentation laissée de côté, les os sont déjà là en STL (Nouveau cas pour l'ouvrir)".into()); }
+            else { p.say("Lecture de la segmentation"); match std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| plan::seg::read(&b)).and_then(|s| plan::seg::open(case, s, p)) { Ok(_) => said.push("segmentation à vérifier".into()), Err(e) => problems.push(e) } }
+        }
         // A backup left beside the landmarks, or the notes of another tool, are not landmarks.
         let json: Vec<_> = others.iter().filter(|f| ext(f) == "json" && !stem(f).contains(".avant") && !stem(f).ends_with("_anatomie_ia")).collect();
         for f in json {
@@ -103,6 +122,19 @@ pub fn everything(paths: Vec<PathBuf>) -> Action {
         let mut text = format!("Importé : {}", said.join(", "));
         if !problems.is_empty() { text += &format!(" · Pas lu : {}", problems.join(" · ")); }
         Ok(text)
+    })
+}
+
+/// Landmarks found by the AI, and a word if they do not sit on this bone.
+pub fn landmarks(path: PathBuf) -> Action {
+    Box::new(move |case: &mut Case, p: &Progress| {
+        p.say("Lecture des repères");
+        let j = Json::parse(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)?;
+        let n = plan::landmarks::import(case, &j)?;
+        let mut far: Vec<f64> = case.landmarks.values().filter(|l| l.ai).filter_map(|l| case.objects.iter().filter(|o| matches!(o.role, Role::Bone | Role::Teeth | Role::Segment) && !o.mesh.is_empty()).map(|o| o.nearest(l.at).0.distance(l.at)).min_by(f64::total_cmp)).collect();
+        far.sort_by(f64::total_cmp);
+        let middle = far.get(far.len() / 2).copied().unwrap_or(0.0);
+        Ok(if middle > plan::params::CASE_LANDMARKS_FAR { format!("{n} repères placés, mais à {middle:.0} mm de l'os : fichier d'un autre patient ?") } else { format!("{n} repères placés, en orange : à vérifier") })
     })
 }
 

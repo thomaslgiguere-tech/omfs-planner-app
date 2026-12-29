@@ -1,6 +1,7 @@
 //! OMFS Planner: the window. Everything it does to the case goes through the `plan` crate.
 #![cfg_attr(windows, windows_subsystem = "windows")] // no black console on Windows
 mod app;
+mod begin;
 mod bite;
 mod splints;
 mod camera;

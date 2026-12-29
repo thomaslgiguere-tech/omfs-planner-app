@@ -57,6 +57,7 @@ pub fn all(app: &mut App, ui: &mut Panel) {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(2.0);
             case_panel(app, ui);
+            if app.case().seg.is_some() { section(app, ui, Section::Seg, "Segmentation à vérifier", crate::begin::panel); }
             section(app, ui, Section::Objects, "Objets", objects);
             section(app, ui, Section::View, "Vue", view);
             section(app, ui, Section::Analysis, "Coupe et analyses", analyses);
@@ -250,7 +251,7 @@ fn new_case(app: &mut App, ui: &mut Panel) {
         if wide(ui, "Choisir un dossier (CBCT, STL)…").clicked() { ask_folder(app); }
     });
     help(ui, "Ou glissez le tout dans la fenêtre : CBCT, os, dents, empreintes, peau, repères. Le rôle de chaque objet est deviné par son nom.");
-    crate::more::new_case(app, ui);
+    crate::begin::new_case(app, ui);
     let c = app.case();
     if c.objects.is_empty() && c.scan.is_none() { return; }
     boxed(ui, "Prochaines étapes", |ui| for (done, t) in steps(app.case()) { ui.horizontal(|ui| { sign(ui, done.then_some(true)); ui.label(RichText::new(t).color(if done { DIM } else { Color32::from_gray(225) })); }); });

@@ -105,13 +105,16 @@ impl Volume {
     }
 }
 
-pub fn read_nrrd(raw: &[u8]) -> Result<Volume, String> {
+/// An NRRD file in patient axes: 3 dimensions, or 4 with several maps (which vary fastest).
+pub struct Nrrd { pub maps: Option<usize>, pub size: [usize; 3], pub dirs: Mat3, pub origin: Vec3, pub kind: String, pub body: Vec<u8> }
+
+pub fn open_nrrd(raw: &[u8]) -> Result<Nrrd, String> {
     let end = raw.windows(2).take(65536).position(|w| w == b"\n\n").filter(|_| raw.starts_with(b"NRRD")).ok_or("pas un fichier NRRD")?;
     let text = String::from_utf8_lossy(&raw[..end]).to_string();
     let field = |k: &str| text.lines().find_map(|l| l.split_once(':').filter(|(a, _)| a.trim().eq_ignore_ascii_case(k)).map(|(_, v)| v.trim_start_matches('=').trim().to_string()));
-    let size: Vec<usize> = field("sizes").ok_or("NRRD sans dimensions")?.split_whitespace().filter_map(|s| s.parse().ok()).collect();
-    let size: [usize; 3] = size.try_into().map_err(|_| "volume 3D en niveaux de gris attendu")?;
-    let nums = |s: &str| s.split(|c: char| "(), ".contains(c)).filter_map(|x| x.parse::<f32>().ok()).collect::<Vec<_>>();
+    let sizes: Vec<usize> = field("sizes").ok_or("NRRD sans dimensions")?.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+    let (maps, size) = match sizes[..] { [a, b, c] => (None, [a, b, c]), [m, a, b, c] => (Some(m), [a, b, c]), _ => return Err("volume 3D attendu".into()) };
+    let nums = |s: &str| s.split(|c: char| "(), ".contains(c)).filter_map(|x| x.parse::<f32>().ok()).filter(|x| x.is_finite()).collect::<Vec<_>>();
     let d = nums(&field("space directions").ok_or("NRRD sans orientation")?);
     if d.len() != 9 { return Err("orientation NRRD non prise en charge".into()); }
     let mut dirs = Mat3::from_cols_slice(&d);
@@ -133,17 +136,23 @@ pub fn read_nrrd(raw: &[u8]) -> Result<Volume, String> {
         e => return Err(format!("encodage NRRD non pris en charge : {e}")),
     }
     if field("endian").is_some_and(|e| e != "little") { return Err("NRRD gros-boutiste non pris en charge".into()); }
-    let n = size.iter().product::<usize>();
-    let kind = field("type").unwrap_or_default();
-    let wide = !matches!(kind.as_str(), "uint8" | "uchar" | "unsigned char");
-    if body.len() < n * (1 + wide as usize) { return Err("NRRD tronqué".into()); }
-    let data = match kind.as_str() {
-        "short" | "int16" | "signed short" | "short int" => body.chunks_exact(2).take(n).map(|b| i16::from_le_bytes([b[0], b[1]])).collect(),
-        "ushort" | "uint16" | "unsigned short" => body.chunks_exact(2).take(n).map(|b| u16::from_le_bytes([b[0], b[1]]).min(32767) as i16).collect(),
-        "uint8" | "uchar" | "unsigned char" => body[..n].iter().map(|b| *b as i16).collect(),
-        k => return Err(format!("type NRRD non pris en charge : {k}")),
+    let kind = match field("type").unwrap_or_default().as_str() { "uint8" | "uchar" | "unsigned char" | "uint8_t" => "uint8", "short" | "int16" | "signed short" | "short int" | "int16_t" => "int16", "ushort" | "uint16" | "unsigned short" | "uint16_t" => "uint16", k => return Err(format!("type NRRD non pris en charge : {k}")) };
+    let n = size.iter().product::<usize>() * maps.unwrap_or(1) * if kind == "uint8" { 1 } else { 2 };
+    if body.len() < n { return Err("NRRD tronqué".into()); }
+    body.truncate(n);
+    Ok(Nrrd { maps, size, dirs, origin, kind: kind.into(), body })
+}
+
+pub fn read_nrrd(raw: &[u8]) -> Result<Volume, String> {
+    let f = open_nrrd(raw)?;
+    if f.maps.is_some() { return Err("volume 3D en niveaux de gris attendu".into()); }
+    let b = &f.body;
+    let data = match f.kind.as_str() {
+        "int16" => b.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect(),
+        "uint16" => b.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]]).min(32767) as i16).collect(),
+        _ => b.iter().map(|b| *b as i16).collect(),
     };
-    Ok(Volume::new(data, size, dirs, origin))
+    Ok(Volume::new(data, f.size, f.dirs, f.origin))
 }
 
 /// Volume matching mesh::bumpy_ball: 1000 inside, 0 outside, a linear ramp one voxel wide across the surface.

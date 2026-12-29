@@ -91,6 +91,8 @@ pub fn boxed<R>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> R) -> R 
 #[derive(Clone, Copy)]
 pub struct Num { pub unit: &'static str, pub min: f64, pub max: f64, pub digits: usize, pub speed: f64 }
 pub const fn mm(min: f64, max: f64) -> Num { Num { unit: " mm", min, max, digits: 1, speed: 0.05 } }
+/// Whole numbers of something.
+pub const fn unit(min: f64, max: f64, unit: &'static str) -> Num { Num { unit, min, max, digits: 0, speed: (max - min) / 400.0 } }
 pub const fn fine(min: f64, max: f64) -> Num { Num { unit: " mm", min, max, digits: 2, speed: 0.01 } }
 pub const fn deg(min: f64, max: f64) -> Num { Num { unit: "°", min, max, digits: 1, speed: 0.1 } }
 pub const fn count(min: f64, max: f64) -> Num { Num { unit: "", min, max, digits: 0, speed: 0.1 } }
