@@ -68,6 +68,7 @@ Les points à confirmer sont dans `journal.md`.
 | Fantôme du menton à la position de départ, mandibule légèrement transparente pendant le mouvement et les vis | Simplifié | 3 | Demande du chirurgien (2026-12-29) | à essayer |
 | Le guide de coupe suit le segment | Identique | 4 | `movement.py` | à essayer |
 | Vis bicorticales | Identique | 3 | `screws.py` | à essayer |
+| Aperçu sous la souris entre deux clics : vis, tube d'irrigation, renfort ; une ligne pour le texte et les ressorts | Identique | 3 et 4 | `screws.py`, `sleeves.py` | à essayer |
 | Tissus mous | Simplifié | 6 | `soft_tissue.py` | à essayer ; chiffres pas comparés |
 | Le Fort I, BSSO | Identique | 6 | `ortho_osteotomy.py`, `ortho_movement.py` | à essayer |
 | Occlusion, ressorts, assise | Identique | 6 | `occlusion*.py` | à essayer |

@@ -72,7 +72,7 @@ Tout ce qui n'est pas commenté reste comme c'est.
 ## G. Idées pour la suite
 
 - [ ] **49.** Superposer les empreintes sans cliquer de paires : ça a marché dans un essai.
-- [ ] **50.** Double-cliquer une coupe pour l'agrandir.
+- [x] **50.** Double-cliquer une coupe pour l'agrandir. Fait le 2026-12-29, pour la vue 3D aussi (points 71 et 72).
 - [ ] **51.** Montrer en 3D où une pièce manque de supports ; poser un support à la main.
 - [ ] **52.** Un seul modèle pour une arcade coupée en segments.
 - [ ] **53.** Un module Implants.
@@ -102,3 +102,14 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **68.** « Peau et voies aériennes » : le seuil est trouvé dans l'image (-459 HU sur le cas d'essai) et se change ensuite.
 - [ ] **69.** Voies aériennes : le pharynx seulement, sans le nez, les sinus ni la bouche. Est-ce la bonne limite ?
 - [ ] **70.** Narines et bouche sont bouchées. Une partie de la mentonnière de l'appareil reste collée sous le menton, et les reflets du métal laissent de petites marques aux joues.
+
+## K. Plein écran, fantôme du menton, outils à deux clics (2026-12-29)
+
+- [ ] **71.** Double-clic sur une vue : elle prend toute la place des quatre, sans toucher au panneau de droite. Un autre double-clic ramène tout comme avant.
+- [ ] **72.** Avec un outil ou un pinceau en main, le double-clic n'agrandit rien, car chaque clic sert à l'outil. Ctrl + Espace, souris sur la vue, le fait en tout temps, comme dans Blender.
+- [ ] **73.** « Génioplastie : mouvement » → « Fantôme à la position de départ » : allumé au départ. Il disparaît quand le mouvement est verrouillé ou qu'on change de panneau.
+- [ ] **74.** « Voir à travers la mandibule » : une seule case pour le trait, le mouvement et les vis. Opacité de 60 % pendant le mouvement et les vis, 45 % pendant le trait. Assez, trop ?
+- [ ] **75.** Pendant qu'on place des vis, le segment du menton devient transparent lui aussi, pour voir la vis dans l'os.
+- [ ] **76.** Vis, tube d'irrigation et renfort se forment sous la souris après le premier clic, avec leur longueur. À côté de la pièce, la forme pâlit : un clic là ne crée rien.
+- [ ] **77.** Le texte et les ressorts montrent seulement une ligne jusqu'à la souris, pas les lettres. Veux-tu voir les lettres ?
+- [ ] **78.** Les points des traits de Le Fort et de BSSO n'ont pas d'aperçu entre deux clics. En veux-tu un ?

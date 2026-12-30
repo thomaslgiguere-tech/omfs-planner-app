@@ -284,12 +284,17 @@ pub fn intrados(case: &Case, id: Id) -> Option<Zones> {
 pub fn screw_name(case: &Case, id: Id) -> String { case.get(id).map_or("Vis".into(), |o| o.name.clone()) }
 fn rod(a: DVec3, b: DVec3, d: f64, sides: usize) -> Mesh { shapes::cone(a, b, d / 2.0, d / 2.0, sides) }
 
+/// What the second click would make, there: the same shapes, in patient coordinates.
+pub fn screw_shape(case: &Case, a: DVec3, b: DVec3) -> Option<Mesh> { (a.distance(b) >= 1.0).then(|| rod(a, b, case.guide.screw, 24)) }
+pub fn irrigation_shape(case: &Case, a: DVec3, b: DVec3) -> Option<Mesh> { let (a, b) = irrigation_ends(a, b)?; Some(rod(a, b, case.guide.irrigation, 32)) }
+fn irrigation_ends(a: DVec3, b: DVec3) -> Option<(DVec3, DVec3)> { let u = (b - a).normalize_or_zero() * IRRIGATION_OVERSHOOT; (a.distance(b) >= 1.0).then_some((a - u, b + u)) }
+pub fn bar_shape(case: &Case, part: Id, a: (DVec3, DVec3), b: (DVec3, DVec3)) -> Option<Mesh> { let o = case.get(part)?; Some(strut(parts::base(o), &new_bar(case, part, a, b).ok()?).moved(&o.pose)) }
+
 /// A bicortical screw from its entry to its exit, both clicked on the bone.
 pub fn add_screw(case: &mut Case, a: DVec3, b: DVec3) -> Result<String, String> {
-    if a.distance(b) < 1.0 { return Err("Les deux points sont au même endroit".into()); }
+    let shape = screw_shape(case, a, b).ok_or("Les deux points sont au même endroit")?;
     let n = (1..).find(|n| case.named(&format!("Vis {n}")).is_none()).unwrap();
-    let d = case.guide.screw;
-    let o = case.add(&format!("Vis {n}"), Role::Screw, rod(a, b, d, 24));
+    let o = case.add(&format!("Vis {n}"), Role::Screw, shape);
     o.locked = true;
     let id = o.id;
     case.guide.screws.push(Screw { object: id, a, b });
@@ -357,10 +362,10 @@ pub fn add_fixation(case: &mut Case, part: Id, at: DVec3, normal: DVec3) -> Resu
     Ok("Trou de fixation".into())
 }
 pub fn add_irrigation(case: &mut Case, part: Id, a: DVec3, b: DVec3) -> Result<String, String> {
-    if a.distance(b) < 1.0 { return Err("Les deux points sont au même endroit".into()); }
+    let (a, b) = irrigation_ends(a, b).ok_or("Les deux points sont au même endroit")?;
     let to = case.get(part).ok_or("Choisissez le guide")?.pose.inverse();
-    let (u, n, diameter) = ((b - a).normalize() * IRRIGATION_OVERSHOOT, case.guide.number(), case.guide.irrigation);
-    case.guide.holes.push(Hole { n, part, kind: Use::Irrigation, a: to.transform_point3(a - u), b: to.transform_point3(b + u), diameter });
+    let (n, diameter) = (case.guide.number(), case.guide.irrigation);
+    case.guide.holes.push(Hole { n, part, kind: Use::Irrigation, a: to.transform_point3(a), b: to.transform_point3(b), diameter });
     sync(case);
     Ok("Trou d'irrigation".into())
 }
@@ -432,12 +437,16 @@ pub fn strut(m: &Mesh, b: &Bar) -> Mesh {
     for j in 0..SIDES { tris.extend([[s, id(0, j + 1), id(0, j)], [e, id(rings - 1, j), id(rings - 1, j + 1)]]); }
     Mesh::new(verts, tris)
 }
-pub fn add_bar(case: &mut Case, part: Id, (a, na): (DVec3, DVec3), (b, nb): (DVec3, DVec3)) -> Result<String, String> {
+fn new_bar(case: &Case, part: Id, (a, na): (DVec3, DVec3), (b, nb): (DVec3, DVec3)) -> Result<Bar, String> {
     if a.distance(b) < 2.0 { return Err("Les deux points sont trop proches".into()); }
     let o = case.get(part).ok_or("Choisissez la pièce à renforcer")?;
     let to = o.pose.inverse();
     let dir = |n: DVec3| to.transform_vector3(n).normalize();
-    let mut bar = Bar { part, a: to.transform_point3(a), b: to.transform_point3(b), na: dir(na), nb: dir(nb), diameter: case.guide.bar, ..Default::default() };
+    Ok(Bar { part, a: to.transform_point3(a), b: to.transform_point3(b), na: dir(na), nb: dir(nb), diameter: case.guide.bar, ..Default::default() })
+}
+pub fn add_bar(case: &mut Case, part: Id, a: (DVec3, DVec3), b: (DVec3, DVec3)) -> Result<String, String> {
+    let mut bar = new_bar(case, part, a, b)?;
+    let o = case.get(part).unwrap();
     // The tube itself, where it stands, against the clicked face.
     let (m, r) = (parts::base(o), bar.diameter / 2.0);
     let (v, w) = shapes::across((bar.b - bar.a).normalize());

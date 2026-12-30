@@ -11,7 +11,7 @@ use kernel::{Mesh, shapes};
 use plan::case::{Case, Id, Role, Zones};
 use plan::guide::{self, Change, Patch, What};
 use plan::splint::fr;
-use plan::{movement, params, parts, pins};
+use plan::{movement, occlusion, params, parts, pins};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -45,6 +45,7 @@ pub fn decor(app: &App, d: &mut Decor) {
     if let Tool::Screw(Some(a)) = app.tool { d.ball(a, 0.8, GOLD); }
     if let Tool::Irrigation(Some(a)) = app.tool { d.ball(a, 0.6, GHOST); }
     if let Tool::Bar(Some((a, _))) = app.tool { d.ball(a, 0.8, GHOST); }
+    forming(app, d);
     if free(&app.tool) { for m in &u.ghost { d.show(m.clone(), GHOST, false); } }
     if !here(app) { return; }
     // Handles only when nothing else is in hand: a clean view while painting, sculpting or clicking.
@@ -61,6 +62,31 @@ pub fn decor(app: &App, d: &mut Decor) {
         if c.get(s.object).is_some_and(|o| o.visible) { for (end, p) in [(false, s.a), (true, s.b)] { d.spot(Spot::Screw(k, end), p, 0.9, GOLD, String::new(), true); } }
     }
     for s in c.guide.sleeves.iter().filter(|s| seen(s.part)) { if let Some((p, u)) = guide::sleeve_now(c, s) { d.spot(Spot::Sleeve(s.n), p - u * (s.length / 2.0 + 1.5), 0.8, GHOST, String::new(), true); } }
+}
+
+/// Between two clicks: what the second one would make where the mouse is now.
+fn forming(app: &App, d: &mut Decor) {
+    let half = |k: &str| (!occlusion::starts(app.case(), k)).then(|| occlusion::ends(app.case()).into_iter().find(|e| e.0 == k).map(|e| e.1)).flatten();
+    let a = match &app.tool { Tool::Spring(k) => { let Some(a) = half(k) else { return }; a } Tool::Screw(Some(a)) | Tool::Irrigation(Some(a)) | Tool::Bar(Some((a, _))) | Tool::Text(_, Some((a, _))) => *a, _ => return };
+    let c = app.case();
+    // The hole goes through the part: seen inside it.
+    let part = target(app).filter(|_| matches!(app.tool, Tool::Irrigation(_)));
+    if let Some(id) = part { d.faded.insert(id, 0.5); }
+    let Some(r) = app.panes[3].rect.filter(|r| r.contains(app.pointer.to_array().into())) else { return };
+    let p = app.pointer - Vec2::new(r.min.x, r.min.y);
+    let hit = crate::tools::aim(app, p);
+    // Beside the surface it still follows, paler: a click there makes nothing.
+    let (b, on) = hit.as_ref().map_or_else(|| (on_plane(ray(app, p), (a, app.cam.back().as_dvec3()), a), false), |h| (h.at, true));
+    let mesh = match &app.tool {
+        Tool::Screw(_) => guide::screw_shape(c, a, b),
+        Tool::Irrigation(_) => guide::irrigation_shape(c, a, b),
+        Tool::Bar(Some(from)) => match (hit, worked(app)) { (Some(h), Some(id)) => guide::bar_shape(c, id, *from, (h.at, h.normal)), _ => (a.distance(b) >= 2.0).then(|| shapes::cone(a, b, c.guide.bar / 2.0, c.guide.bar / 2.0, 32)) },
+        _ => { d.path(&[a, b], [1.0, 0.85, 0.2, 1.0], true); None }
+    };
+    let Some(mesh) = mesh else { return };
+    let k = if matches!(app.tool, Tool::Screw(_)) { GOLD } else { PIN };
+    d.show(Arc::new(mesh), [k[0], k[1], k[2], if on { 1.0 } else { 0.35 }], false);
+    d.labels.push((b, comma(format!("{:.1} mm", a.distance(b))), eframe::egui::Color32::from_rgb(255, 225, 70)));
 }
 
 // --- Gestures
@@ -378,6 +404,7 @@ fn cuts(app: &mut App, ui: &mut Panel, id: Id) {
 
 fn screws(app: &mut App, ui: &mut Panel) {
     tool(app, ui, "Placer des vis", "Deux clics sur l'os : l'entrée, puis la sortie. Les bouts restent déplaçables", Tool::Screw(None));
+    crate::panels::see_through(app, ui);
     app.number(ui, "Diamètre", mm(0.5, 6.0), |c| c.guide.screw, |c, v| c.guide.screw = v);
     let l: Vec<(Id, String, bool)> = app.case().guide.screws.iter().filter_map(|s| { let o = app.case().get(s.object)?; Some((o.id, format!("{} : {} mm", o.name, fr(s.a.distance(s.b), 1)), o.visible)) }).collect();
     if l.is_empty() { return; }
@@ -404,7 +431,6 @@ fn sleeves(app: &mut App, ui: &mut Panel, id: Id) {
         }));
     }
     ui.separator();
-    crate::panels::see_through(app, ui);
     ui.label(RichText::new("Trous").strong());
     ui.horizontal(|ui| { tool(app, ui, "Fixation (1 clic)", "Droit à travers le guide, sous le clic", Tool::Fixation); tool(app, ui, "Irrigation (2 clics)", "D'un point à l'autre, où vous voulez", Tool::Irrigation(None)); });
     app.number(ui, "Ø fixation", fine(0.5, 10.0), |c| c.guide.fixation, |c, v| c.guide.fixation = v);
