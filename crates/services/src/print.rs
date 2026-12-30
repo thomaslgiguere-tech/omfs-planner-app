@@ -278,6 +278,7 @@ pub fn export(parts: &[Part], printer: &Profile, resin: &Profile, s: &Supports, 
     let goo = work.0.join("plateau.goo");
     let (a, b, l) = (sl1.to_string_lossy().into_owned(), goo.to_string_lossy().into_owned(), work.0.join("uvtools.txt"));
     run(&uvtools, &["convert", &a, "goo", &b, "-v", &printer.get("goo_version").to_string()], &l, halt)?;
+    light_off(&goo, resin)?;
     let text = run(&uvtools, &["print-properties", &b], &l, halt)?;
     let mut found = std::collections::HashMap::new();
     for (k, v) in text.lines().filter_map(|l| l.split_once(": ")) { found.entry(k.to_string()).or_insert(v.trim().to_string()); }
@@ -295,6 +296,24 @@ pub fn export(parts: &[Part], printer: &Profile, resin: &Profile, s: &Supports, 
     if log.contains("No pad can be generated") { problems.push("Socle impossible : une pièce n'a aucun support".into()); }
     if problems.is_empty() { std::fs::copy(&goo, to).map_err(|e| e.to_string())?; }
     Ok(Exported { layers: n("LayerCount") as usize, resin: n("Volume") / 1000.0, time: n("PrintTime"), problems })
+}
+
+/// UVtools sets the light-off delay back to 0 as soon as one wait is not 0, though the .goo holds both (Lychee
+/// writes both): the profile's delay is put back in the header, nothing else moves. Another header is left as it is,
+/// and the check of the settings then says so.
+fn light_off(goo: &Path, resin: &Profile) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    // Layer height, exposure (big-endian f32), delay mode (a byte), then the delay.
+    const AT: u64 = 195332;
+    let e = |e: std::io::Error| e.to_string();
+    let mut f = std::fs::File::options().read(true).write(true).open(goo).map_err(e)?;
+    let mut h = [0; 9];
+    f.seek(SeekFrom::Start(AT)).map_err(e)?;
+    if f.read_exact(&mut h).is_err() { return Ok(()); }
+    let bytes = |k: &str| (resin.get(k) as f32).to_be_bytes();
+    if h[..4] != bytes("layer_height") || h[4..8] != bytes("exposure_time") || h[8] > 1 { return Ok(()); }
+    f.seek(SeekFrom::Start(AT + 9)).map_err(e)?;
+    f.write_all(&bytes("LightOffDelay")).map_err(e)
 }
 
 /// Those large enough to matter: a pixel or two is only the drawing of the edges.
@@ -346,6 +365,26 @@ mod tests {
         assert_eq!(islands(i, 0.018, 0.03).iter().map(|x| x.0).collect::<Vec<_>>(), [90]);
     }
 
+    #[test]
+    fn light_off_delay_put_back() {
+        let r = resins().into_iter().find(|r| r.key == "elegoo_8k_standard_vanilla_50um").unwrap();
+        let f = std::env::temp_dir().join(format!("omfs-delai-{}.goo", std::process::id()));
+        let mut b = vec![7u8; 195400];
+        b[195332..195336].copy_from_slice(&(r.get("layer_height") as f32).to_be_bytes());
+        b[195336..195340].copy_from_slice(&(r.get("exposure_time") as f32).to_be_bytes());
+        b[195340] = 1;
+        std::fs::write(&f, &b).unwrap();
+        light_off(&f, &r).unwrap();
+        b[195341..195345].copy_from_slice(&(r.get("LightOffDelay") as f32).to_be_bytes());
+        assert_eq!(std::fs::read(&f).unwrap(), b);
+        // Another header: untouched.
+        b[195340] = 9;
+        std::fs::write(&f, &b).unwrap();
+        light_off(&f, &r).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b);
+        std::fs::remove_file(f).unwrap();
+    }
+
     /// With the two programs of this computer: cargo test -p services -- --ignored
     #[test]
     #[ignore]
@@ -355,7 +394,9 @@ mod tests {
         let q = plate::piece(&c, id).unwrap();
         let turn = c.plate.parts[0].turn;
         let part = Part { mesh: Arc::new(q.mesh.moved(&turn)), blocker: q.blocker.as_ref().map(|b| Arc::new(b.moved(&turn))), at: DVec2::ZERO, bare: false };
-        let (p, r) = (printers().remove(0), resins().remove(0));
+        let p = printers().remove(0);
+        let shipped = |k: &str| Profile { key: k.into(), data: Json::parse(SHIPPED.iter().find(|s| s.1 == k).unwrap().2).unwrap(), own: false };
+        let r = shipped("elegoo_abs_like_v3_translucent");
         let s = Supports { on: true, pad: false, lift: 5.0, density: 100.0, tip: 0.4 };
         let t = Instant::now();
         let m = supports(&part, &p, &r, &s, &Default::default()).unwrap();
@@ -374,10 +415,16 @@ mod tests {
         let at = raft.center().truncate().as_dvec2();
         let to = std::env::temp_dir().join("omfs-essai.goo");
         let t = Instant::now();
+        let again = [part.clone(), Part { mesh: raft.clone(), blocker: None, at, bare: true }];
         let e = export(&[part, Part { mesh: raft, blocker: None, at, bare: true }], &p, &r, &s, &to, &Default::default()).unwrap();
         println!("goo {:.1} s, {} couches, {:.2} ml, {:.0} s, {:?}", t.elapsed().as_secs_f64(), e.layers, e.resin, e.time, e.problems);
         assert!(e.problems.is_empty());
         println!("estimé {:.0} s", print_time(e.layers as f64, &r));
+        // A resin with waits and a light-off delay: UVtools alone loses the delay.
+        let v = shipped("elegoo_8k_standard_vanilla_50um");
+        assert!(v.get("WaitTimeAfterLift") > 0.0 && v.get("LightOffDelay") > 0.0);
+        let e = export(&again, &p, &v, &s, &to, &Default::default()).unwrap();
+        assert!(e.problems.is_empty(), "{:?}", e.problems);
         std::fs::remove_file(to).unwrap();
     }
 }
