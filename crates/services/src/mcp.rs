@@ -38,12 +38,18 @@ pub fn publish(s: &Server) -> Result<(), String> {
     std::fs::create_dir_all(f.parent().unwrap()).and_then(|_| o.open(&f)).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| e.to_string())
 }
 
+/// PowerShell needs `\"` for a quote inside an argument: its older version takes the backslash away, the newer one leaves it.
+fn arguments(t: &str) -> Result<Json, String> {
+    if t.trim().is_empty() { return Ok(Json::obj([])); }
+    Json::parse(t).or_else(|e| Json::parse(&t.replace("\\\"", "\"")).map_err(|_| e)).map_err(|e| format!("arguments (JSON) : {e}"))
+}
+
 /// From a terminal, for an assistant whose tools were loaded before the window was connected: one question to the
 /// window that answers. Without a tool: what can be asked. A picture is written to a file, whose path is the answer.
 pub fn ask(tool: Option<&str>, args: &str) -> Result<String, String> {
     const NONE: &str = "Aucune fenêtre branchée : dans OMFS Planner, ouvrez « Assistant IA (MCP) » et cliquez « Brancher un assistant »";
     let (port, key) = known().ok_or(NONE)?;
-    let args = Json::parse(if args.trim().is_empty() { "{}" } else { args }).map_err(|e| format!("arguments (JSON) : {e}"))?;
+    let args = arguments(args)?;
     let (method, params) = match tool { Some(t) => ("tools/call", Json::obj([("name", Json::str(t)), ("arguments", args)])), None => ("tools/list", Json::obj([])) };
     let body = Json::obj([("jsonrpc", Json::str("2.0")), ("id", Json::Num(1.0)), ("method", Json::str(method)), ("params", params)]).write();
     let mut s = TcpStream::connect(("127.0.0.1", port)).map_err(|_| NONE)?;
@@ -176,6 +182,14 @@ mod tests {
 
     #[test]
     fn pictures_come_back_whole() { for n in 0..9u8 { let b: Vec<u8> = (0..n).map(|k| k.wrapping_mul(97)).collect(); assert_eq!(unbase64(&base64(&b)), b); } }
+
+    #[test]
+    fn arguments_as_each_terminal_gives_them() {
+        let want = Json::parse(r#"{"what":"window"}"#).unwrap();
+        for t in [r#"{"what":"window"}"#, r#"{\"what\":\"window\"}"#] { assert_eq!(arguments(t).unwrap(), want, "{t}"); }
+        assert_eq!(arguments(" ").unwrap(), Json::obj([]));
+        assert!(arguments("{what:window}").is_err());
+    }
 
     #[test]
     fn answers_only_the_key() {

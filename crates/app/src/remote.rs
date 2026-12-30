@@ -12,18 +12,26 @@ const PORT: u16 = 8737;
 
 /// To paste once in a terminal. For every folder, and again without complaint: what was there before is replaced.
 pub fn command(port: u16, key: &str) -> String {
-    format!("claude mcp remove --scope user omfs-planner >/dev/null 2>&1; claude mcp add --scope user --transport http omfs-planner http://127.0.0.1:{port}/mcp --header \"Authorization: Bearer {key}\"")
+    let quiet = if cfg!(windows) { "2>$null | Out-Null" } else { ">/dev/null 2>&1" }; // PowerShell, or the Mac's Terminal
+    format!("claude mcp remove --scope user omfs-planner {quiet}; claude mcp add --scope user --transport http omfs-planner http://127.0.0.1:{port}/mcp --header \"Authorization: Bearer {key}\"")
 }
 /// To paste in a conversation already open: its tools are fixed, it goes through the terminal. No key in it.
 pub fn message() -> String {
     let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    // Git Bash and both PowerShells take the escaped quotes; PowerShell also needs a word in front, and one behind to wait for the answer.
+    let (quote, shell) = if cfg!(windows) { ("\\\"", "Dans PowerShell, mets « & » devant chaque ligne et « | Out-String » à la fin ; dans Git Bash, prends-les telles quelles.\n\n") } else { ("\"", "") };
+    let (view, order) = ([r#"{"what":"window"}"#, r#"{"name":"…","args":{…}}"#]).map(|t| t.replace('"', quote)).into();
     format!("Branche-toi à la fenêtre OMFS Planner ouverte sur cet ordinateur. Si tu as déjà des outils « omfs-planner » qui répondent, sers-t'en. Sinon, passe par le terminal :\n\n\
 \"{me}\" --demande\n    (la liste des outils et des commandes)\n\
 \"{me}\" --demande state\n    (l'état du cas)\n\
-\"{me}\" --demande view '{{\"what\":\"window\"}}'\n    (une image de la fenêtre : la réponse est le chemin du fichier à lire)\n\
-\"{me}\" --demande command '{{\"name\":\"…\",\"args\":{{…}}}}'\n    (une commande, qui s'annule avec : --demande undo)\n\n\
+\"{me}\" --demande view '{view}'\n    (une image de la fenêtre : la réponse est le chemin du fichier à lire)\n\
+\"{me}\" --demande command '{order}'\n    (une commande, qui s'annule avec : --demande undo)\n\n{shell}\
 Commence par regarder l'état et la fenêtre, puis dis-moi ce que tu vois. Ne change rien avant que je te le demande.")
 }
+
+/// Behind another window, the system stops asking for frames: an assistant still needs them, but only while it waits
+/// for something. Asking is itself a frame: at each one, it would never stop.
+fn awake(ctx: &egui::Context) { ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden); }
 
 type Reply = Sender<Result<Answer, String>>;
 pub struct Remote {
@@ -66,7 +74,7 @@ fn tools(gestures: bool) -> Json {
 impl App {
     pub fn serve(&mut self, port: u16, key: Option<String>) {
         let (tx, ctx) = (self.remote.calls.0.clone(), self.ctx.clone());
-        match start(port, key, tools(self.remote.gestures), move |c| { let _ = tx.send(c); ctx.request_repaint(); }) {
+        match start(port, key, tools(self.remote.gestures), move |c| { let _ = tx.send(c); awake(&ctx); }) {
             Ok(s) => { if let Err(e) = services::mcp::publish(&s) { self.warn(format!("Clé non enregistrée : {e}")); } self.remote.server = Some(s) }
             Err(e) => self.warn(e),
         }
@@ -80,8 +88,8 @@ impl App {
     }
 
     pub fn answer_calls(&mut self) {
-        // Behind another window, the system stops asking for frames: an assistant still needs them.
-        if self.remote.server.is_some() { self.ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden); }
+        let r = &self.remote;
+        if r.waiting.is_some() || r.picture.is_some() || r.played.is_some() || !r.script.is_empty() { awake(&self.ctx); }
         if self.job.is_none() && let Some(r) = self.remote.waiting.take() {
             let n = self.notes.last().map(|n| (n.text.clone(), n.bad)).unwrap_or_default();
             let _ = r.send(if n.1 { Err(n.0) } else { Ok(Answer::Text(n.0)) });
@@ -101,7 +109,7 @@ impl App {
         if self.remote.waiting.is_some() || self.remote.picture.is_some() || self.remote.played.is_some() { return; }
         let Ok(c) = self.remote.calls.1.try_recv() else { return };
         self.remote.calls_seen += 1;
-        self.ctx.request_repaint();
+        awake(&self.ctx);
         let reply = c.reply.clone();
         match self.call(c) { Ok(Some(t)) => { let _ = reply.send(Ok(Answer::Text(t))); } Ok(None) => {} Err(e) => { let _ = reply.send(Err(e)); } }
     }
@@ -109,7 +117,7 @@ impl App {
     fn call(&mut self, c: Call) -> Result<Option<String>, String> {
         let a = &c.args;
         match c.tool.as_str() {
-            "state" => { let mut j = commands::state(self.case()); if let Json::Obj(l) = &mut j { l.push(("active_object".into(), self.object().map_or(Json::Null, |o| o.name.save()))); l.push(("panel".into(), Json::Str(format!("{:?}", self.active)))); l.push(("fps_cpu_ms".into(), Json::Num(self.ctx.input(|i| i.unstable_dt as f64 * 1000.0)))); l.push(("notes".into(), Json::Arr(self.notes.iter().map(|n| n.text.save()).collect()))); } return Ok(Some(j.write())); }
+            "state" => { let mut j = commands::state(self.case()); if let Json::Obj(l) = &mut j { l.push(("active_object".into(), self.object().map_or(Json::Null, |o| o.name.save()))); l.push(("panel".into(), Json::Str(format!("{:?}", self.active)))); l.push(("graphics".into(), { let i = self.state.adapter.get_info(); Json::Str(format!("{} ; {:?} ; {} {}", i.name, i.backend, i.driver, i.driver_info)) })); l.push(("fps_cpu_ms".into(), Json::Num(self.ctx.input(|i| i.unstable_dt as f64 * 1000.0)))); l.push(("notes".into(), Json::Arr(self.notes.iter().map(|n| n.text.save()).collect()))); } return Ok(Some(j.write())); }
             "command" => {
                 let (label, act) = commands::action(a.get("name").text().unwrap_or(""), match a.get("args") { Json::Null => Json::Obj(vec![]), j => j.clone() })?;
                 if self.job.is_some() { return Err("Un calcul est en cours".into()); }
