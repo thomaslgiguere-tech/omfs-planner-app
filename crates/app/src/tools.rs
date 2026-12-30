@@ -166,7 +166,7 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Measure(None) => "Mesurer : cliquez le premier point   ·   Échap : terminer".into(),
         Tool::Measure(Some(_)) => "Mesurer : cliquez le deuxième point   ·   Échap : reprendre".into(),
         Tool::Cut(k) if k.split() && ortho::cut(c, *k).is_some_and(|c| c.vertical.len() < 2) => format!("{} : cliquez {} sur la corticale vestibulaire   ·   Échap : arrêter", k.label(), if ortho::cut(c, *k).unwrap().vertical.is_empty() { "le haut du trait vertical" } else { "le bas du trait vertical" }),
-        Tool::Cut(k) if k.split() => format!("{} : points orange vers l'arrière, jusqu'au cortex lingual   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
+        Tool::Cut(k) if k.split() => format!("{} : points orange en haut, vers l'arrière ; puis, vu d'en dessous, sur le bord inférieur   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
         Tool::Cut(k) => format!("{} : cliquez les points de la coupe, de face   ·   Retour : enlever le dernier   ·   Entrée : terminer", k.label()),
         Tool::Pair(id) => { let n = registration::of(c, *id).pairs.len(); if registration::starts(c, *id) { format!("Paire {} : cliquez un point sur {}   ·   Retour : enlever le dernier   ·   Échap : terminer", n + 1, c.get(*id)?.name) } else { format!("Paire {n} : cliquez le même point sur {}", c.at(registration::partners(c, *id).0)?.name) } }
         t @ (Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest) => format!("{t:?}"),
@@ -174,11 +174,12 @@ pub fn prompt(app: &App) -> Option<String> {
     })
 }
 
-pub fn spot_name(c: &Case, s: &Spot) -> Option<String> {
+pub fn spot_name(app: &App, s: &Spot) -> Option<String> {
+    let c = app.case();
     Some(match s {
         Spot::Landmark(id) => format!("{}{}", landmarks::name(id), if c.landmarks.get(id)?.ai { " (IA, à vérifier)" } else { "" }),
         Spot::Vertical(_, i) => ["Haut du trait vertical", "Bas du trait vertical"].get(*i)?.to_string(),
-        Spot::Point(..) => "Point de la coupe".into(),
+        Spot::Point(k, i) => match app.sheet(*k).filter(|s| !s.lines.is_empty()).and_then(|s| s.lower.get(*i)) { Some(true) => "Sortie du trait (bord inférieur)", Some(false) => "Entrée du trait", None => "Point de la coupe" }.into(),
         Spot::Stop(i) => ["Stop postérieur droit", "Stop postérieur gauche"][*i].into(),
         Spot::Measure(..) => "Bout de la mesure".into(),
         Spot::Spring(i, _) => occlusion::label(&c.occlusion.springs.get(*i)?.key),

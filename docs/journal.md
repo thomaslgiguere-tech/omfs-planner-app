@@ -112,4 +112,16 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **75.** Pendant qu'on place des vis, le segment du menton devient transparent lui aussi, pour voir la vis dans l'os.
 - [ ] **76.** Vis, tube d'irrigation et renfort se forment sous la souris après le premier clic, avec leur longueur. À côté de la pièce, la forme pâlit : un clic là ne crée rien.
 - [ ] **77.** Le texte et les ressorts montrent seulement une ligne jusqu'à la souris, pas les lettres. Veux-tu voir les lettres ?
-- [ ] **78.** Les points des traits de Le Fort et de BSSO n'ont pas d'aperçu entre deux clics. En veux-tu un ?
+- [x] **78.** Aperçu des traits de Le Fort et de BSSO sous la souris. Fait le 2026-12-29 (point 84).
+
+## L. BSSO au milieu de l'os, aperçu des traits, intrados protégé (2026-12-29)
+
+- [ ] **79.** BSSO : un point orange près du bord inférieur devient une sortie (orange foncé), les autres sont des entrées. Sans point en bas, le trait descend tout droit, comme avant.
+- [ ] **80.** Entre l'entrée et la sortie, le trait passe au milieu de l'épaisseur. Sur le cas d'essai : à 0,4 mm du milieu à gauche et 0,1 mm à droite (valeur du milieu), trois segments du premier coup.
+- [ ] **81.** Avec ce trait, le trait vertical descend jusqu'au milieu du bord inférieur, même si le point bleu du bas est plus haut.
+- [ ] **82.** **Nerf :** sur le cas d'essai, le milieu de l'os tombe sur le canal du nerf. Le trait vertical reste en dehors du canal, mais plus loin le trait le croise. Le panneau le dit. Veux-tu que tout le trait passe en dehors du nerf, donc un peu moins au milieu ?
+- [ ] **83.** Près d'une dent, le trait s'écarte vers la joue pour garder la distance réglée (2 mm), en laissant au moins 1 mm d'os. Il est alors moins au milieu.
+- [ ] **84.** Le trait se forme sous la souris avant le clic, pour le Le Fort et la BSSO. Pour le Le Fort, c'est une ligne tant que les deux stops postérieurs ne sont pas placés.
+- [ ] **85.** Guide : tout ce qu'on ajoute (manchon, pin, renfort, texte) s'arrête à 0,15 mm de l'os, soit le jeu de 0,10 mm plus 0,05 mm. L'intrados ne change pas ; les trous restent ouverts.
+- [ ] **86.** Un manchon enfoncé loin dans l'os ne laisse aucun morceau dans la moelle ni derrière l'os.
+- [ ] **87.** La chape n'est pas concernée : elle s'appuie exprès sur l'os et sur les dents. Un guide fait avant cette version est protégé dès sa prochaine modification.

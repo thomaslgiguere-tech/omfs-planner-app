@@ -936,7 +936,7 @@ impl App {
             if let Some(p) = self.cam.project(s.at.as_vec3(), self.view_size()) { text(&paint, at(p) + vec2(8.0, -2.0), Align2::LEFT_CENTER, &s.label, 12.0, Color32::from_rgb(255, 240, 200)); }
         }
         let mouse = self.pointer - v(r.min);
-        if self.tool == Tool::None && self.drag.is_none() && let Some(s) = self.spot_at(mouse) && let Some(name) = tools::spot_name(self.case(), &s) {
+        if self.tool == Tool::None && self.drag.is_none() && let Some(s) = self.spot_at(mouse) && let Some(name) = tools::spot_name(self, &s) {
             text(&paint, at(mouse) + vec2(14.0, 16.0), Align2::LEFT_TOP, &format!("{name} : glisser pour déplacer"), 13.0, Color32::from_rgb(255, 235, 120));
         }
         if let Some(t) = tools::prompt(self) {

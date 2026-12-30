@@ -4,7 +4,7 @@ use crate::gpu::{Line, NO_CLIP};
 use crate::tools::{Spot, Tool};
 use eframe::egui::Color32;
 use kernel::Mesh;
-use kernel::glam::{Affine3A, DAffine3, DVec3, Vec3, Vec4};
+use kernel::glam::{Affine3A, DAffine3, DVec3, Vec2, Vec3, Vec4};
 use plan::case::Id;
 use plan::movement::{self, Preset};
 use plan::ortho::{self, Kind};
@@ -15,8 +15,10 @@ use std::sync::{Arc, LazyLock};
 pub struct Extra { pub mesh: Arc<Mesh>, pub pose: Affine3A, pub color: [f32; 4], pub flat: bool }
 pub struct Mark { pub what: Spot, pub at: DVec3, pub radius: f32, pub color: [f32; 4], pub label: String, pub moves: bool }
 
+/// The cut with the point under the mouse: its surface, once there is one.
+type Formed = Option<(Arc<ortho::Sheet>, Arc<Mesh>)>;
 #[derive(Default)]
-pub struct Cache { version: u64, sheets: Vec<(Kind, Arc<ortho::Sheet>, Arc<Mesh>)>, section: Option<(u64, section::Section, Arc<Cut2>)>, map: Option<(u64, (Id, Id), Result<Arc<analysis::Map>, String>)>, bands: Option<(u64, (f64, f64), Vec<Arc<Mesh>>)>, meshes: HashMap<String, (u64, Arc<Mesh>)> }
+pub struct Cache { forming: Option<((u64, ortho::Cut), Formed)>, version: u64, sheets: Vec<(Kind, Arc<ortho::Sheet>, Arc<Mesh>)>, section: Option<(u64, section::Section, Arc<Cut2>)>, map: Option<(u64, (Id, Id), Result<Arc<analysis::Map>, String>)>, bands: Option<(u64, (f64, f64), Vec<Arc<Mesh>>)>, meshes: HashMap<String, (u64, Arc<Mesh>)> }
 /// The section of the case, computed once per place.
 pub struct Cut2 { pub lines: Vec<Line>, pub caps: Vec<(Arc<Mesh>, [f32; 4])>, pub overlaps: Vec<(String, String, f64, Arc<Mesh>)> }
 
@@ -38,6 +40,8 @@ impl Default for Decor { fn default() -> Self { Self { meshes: vec![], deep: vec
 static BALL: LazyLock<Arc<Mesh>> = LazyLock::new(|| Arc::new(kernel::shapes::sphere(Vec3::ZERO, 1.0, 10)));
 pub const GREEN: [f32; 4] = params::POINT_BALL_COLOUR;
 const ORANGE: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
+/// Points where a BSSO comes out, on the lower border.
+const DEEP_ORANGE: [f32; 4] = [0.8, 0.25, 0.05, 1.0];
 const BLUE: [f32; 4] = [0.25, 0.5, 1.0, 1.0];
 pub const YELLOW: [f32; 4] = params::MEASURE_COLOUR;
 
@@ -56,6 +60,7 @@ impl Decor {
         let l = if over { &mut self.lines } else { &mut self.deep };
         l.extend(p.windows(2).map(|w| Line { a: w[0].as_vec3(), b: w[1].as_vec3(), color: rgba(color) }));
     }
+    fn entry_and_exit(&mut self, s: &ortho::Sheet) { for (l, c) in s.lines.iter().zip([ORANGE, DEEP_ORANGE]) { self.path(l, c, true); } }
     fn plane(&mut self, m: &DAffine3, half: f64, color: [f32; 4], name: &str, version: u64) {
         let mesh = self.cache.meshes.entry(name.into()).or_insert_with(|| (0, Arc::new(quad(m, half))));
         if mesh.0 != version { *mesh = (version, Arc::new(quad(m, half))); }
@@ -74,6 +79,31 @@ impl App {
             d.cache.version = self.editor.version;
             d.cache.sheets = c.ortho.cuts.iter().filter_map(|k| { let s = ortho::sheet(c, k)?; let m = ortho::surface(&s); Some((k.kind, Arc::new(s), Arc::new(m))) }).collect();
         }
+    }
+    /// The cut being drawn as a click under the mouse would make it. Its kind, when there is something to show.
+    fn cut_forming(&self, d: &mut Decor) -> Option<Kind> {
+        let Tool::Cut(k) = self.tool else { return None };
+        let r = self.panes[3].rect.filter(|r| r.contains(self.pointer.to_array().into()))?;
+        if self.drag.is_some() { return None; }
+        let h = crate::tools::aim(self, self.pointer - Vec2::new(r.min.x, r.min.y))?;
+        let mut c = ortho::cut(&self.editor.case, k)?.clone();
+        ortho::add(&mut c, h.at, h.view);
+        let key = (self.editor.version, c.clone());
+        if d.cache.forming.as_ref().is_none_or(|f| f.0 != key) {
+            let s = ortho::sheet_only(&self.editor.case, &c).map(|s| { let m = Arc::new(ortho::surface(&s)); (Arc::new(s), m) });
+            d.cache.forming = Some((key, s));
+        }
+        let made = d.cache.forming.as_ref().and_then(|f| f.1.clone());
+        let mut dot = if c.points.is_empty() { BLUE } else { ORANGE };
+        if let Some((s, m)) = made {
+            if s.lower.last() == Some(&true) { dot = DEEP_ORANGE; }
+            d.show(m, [1.0, 0.35, 0.3, 0.3], true);
+            d.entry_and_exit(&s);
+        }
+        if c.vertical.len() == 2 { d.path(&c.vertical, BLUE, true); }
+        if c.points.len() > 1 && !k.split() { d.path(&ortho::smooth_line(&c.points, 12), ORANGE, true); }
+        d.ball(h.at, 0.7, dot);
+        Some(k)
     }
     pub fn sheet(&self, k: Kind) -> Option<&ortho::Sheet> { self.decor.cache.sheets.iter().find(|s| s.0 == k).map(|s| &*s.1) }
 
@@ -142,13 +172,18 @@ impl App {
         // --- Orthognathic cuts being drawn.
         if s == Section::Ortho && case.ortho.cuts_visible {
             self.sheets(&mut d);
-            let sheets: Vec<_> = d.cache.sheets.iter().map(|s| s.2.clone()).collect();
+            // The cut in hand with one more point, under the mouse: it takes the place of the drawn one.
+            let next = self.cut_forming(&mut d);
+            let sheets: Vec<_> = d.cache.sheets.iter().filter(|s| next != Some(s.0)).map(|s| s.2.clone()).collect();
             for m in sheets { d.show(m, [1.0, 0.35, 0.3, 0.45], true); }
             // One cut in hand: the others would catch its clicks.
             for c in case.ortho.cuts.iter().filter(|c| !matches!(self.tool, Tool::Cut(k) if k != c.kind)) {
                 for (i, p) in c.vertical.iter().enumerate() { d.spot(Spot::Vertical(c.kind, i), *p, 1.0, BLUE, String::new(), true); }
-                for (i, p) in c.points.iter().enumerate() { d.spot(Spot::Point(c.kind, i), *p, 1.0, ORANGE, String::new(), true); }
+                let lower = d.cache.sheets.iter().find(|s| s.0 == c.kind).map_or(vec![], |s| s.1.lower.clone());
+                for (i, p) in c.points.iter().enumerate() { d.spot(Spot::Point(c.kind, i), *p, 1.0, if lower.get(i) == Some(&true) { DEEP_ORANGE } else { ORANGE }, String::new(), true); }
                 for (i, p) in c.stops.iter().enumerate() { if let Some(p) = p { d.spot(Spot::Stop(i), *p, 1.4, BLUE, String::new(), true); } }
+                if next == Some(c.kind) { continue; }
+                if let Some(s) = d.cache.sheets.iter().find(|s| s.0 == c.kind).map(|s| s.1.clone()) { d.entry_and_exit(&s); }
                 if c.points.len() > 1 && !c.kind.split() { let l = ortho::smooth_line(&c.points, 12); d.path(&l, ORANGE, true); }
                 if c.vertical.len() == 2 { d.path(&c.vertical, BLUE, true); }
             }
