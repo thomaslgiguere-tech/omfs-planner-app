@@ -108,6 +108,10 @@ Les points à confirmer sont dans `journal.md`.
 | Socle sous une pièce, zone poussée ou creusée, coque sur une zone, deux moitiés d'une coupe | Simplifié | 4 | `plan::studio` | à essayer |
 | Nettoyer un maillage : réparer, remettre à l'endroit, alléger, refaire | Simplifié | 4 | `plan::studio` | à essayer |
 | Séparer les pièces d'un STL qui contient toute une scène (comme « Separate Shells » de Meshmixer) | Simplifié | 4 | `plan::studio`, `kernel::topology` | à essayer |
+| Sangle : bande plate ou ronde qui suit la surface en passant par des points, ouverte ou en boucle | Simplifié | 4 | Proposition reçue de la session de l'add-on (2026-12-29), à confirmer par le chirurgien | à planifier |
+| Miroir d'une pièce : plan médian du cas, sinon trois clics ; une copie | Simplifié | 4 | Proposition reçue de la session de l'add-on (2026-12-29), à confirmer par le chirurgien | à planifier |
+| Arrondi des bords du cylindre et du bloc (0 = comme aujourd'hui) | Simplifié | 4 | Proposition reçue de la session de l'add-on (2026-12-29), à confirmer par le chirurgien | à planifier |
+| Enveloppe : coque lisse autour d'un objet, même incomplet ; la partie inventée d'une autre couleur | Remplacé | 4 | Proposition reçue de la session de l'add-on (2026-12-29), à confirmer par le chirurgien | à planifier |
 | Fenêtre des mouvements : se déplace, s'agrandit par un coin, garde sa place | Remplacé | 3 | Demande du chirurgien (2026-12-29) ; `table.rs` | à essayer |
 | Chape | Identique | 4 | `splint.py` ; la génioplastie en a besoin | à essayer |
 | Splint, trous de fils | Identique | 6 | `splint.py`, `splint_holes.py` | à essayer |
