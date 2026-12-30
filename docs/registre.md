@@ -65,6 +65,7 @@ Les points à confirmer sont dans `journal.md`.
 | Repère clinique | Identique | 3 | `reference_frame.py` | à essayer |
 | Ostéotomie de génioplastie | Simplifié | 3 | `osteotomy.py`, `osteotomy_gizmos.py` | à essayer |
 | Mouvement du segment, 6 degrés | Identique | 3 | `movement.py` | à essayer |
+| Fantôme du menton à la position de départ, mandibule légèrement transparente pendant le mouvement et les vis | Simplifié | 3 | Demande du chirurgien (2026-12-29) | à essayer |
 | Le guide de coupe suit le segment | Identique | 4 | `movement.py` | à essayer |
 | Vis bicorticales | Identique | 3 | `screws.py` | à essayer |
 | Tissus mous | Simplifié | 6 | `soft_tissue.py` | à essayer ; chiffres pas comparés |

@@ -212,6 +212,7 @@ Départ : des STL déjà segmentés. Tous les chiffres s'affichent en mots clini
 | 3.4 | Construire Francfort et le plan médian | Identique | `reference_frame.py` | Repère clinique | Comme `test_frame_follows_head_rotation` |
 | 3.5 | Placer la coupe, voir la distance au nerf et aux racines, couper | Simplifié | `osteotomy.py`, `osteotomy_gizmos.py` | Coupe, distances de sécurité | Volume du segment égal à celui de l'add-on ; distances à 0,01 mm |
 | 3.6 | Avancer, monter, tourner le segment, à la souris ou au clavier | Identique | `movement.py`, `movement_gizmos.py` | Six chiffres, pivot, poignées | Comme `test_segment_movement` et `test_movement_on_osteotomy_plane` ; « Retour préop » exact |
+| 3.6b | Pendant qu'on déplace le menton : son fantôme à la position de départ, et la mandibule légèrement transparente ; celle-ci aussi pendant qu'on place des vis | Simplifié | Demande du chirurgien (2026-12-29) | Aides visuelles | Fantôme de la couleur du segment, à sa position préop exacte ; rien si le segment n'a pas bougé, si le mouvement est verrouillé ou dans un autre panneau. Rien de tout ça n'est un objet du cas |
 | 3.7 | Placer les vis bicorticales en deux clics, avec leur longueur | Identique | `screws.py` | Vis sur l'os, bouts qui glissent | Comme `test_bicortical_screws` |
 | 3.8 | Voir les écarts et les contacts en couleur, et sortir une image | Simplifié | `distance_map.py`, `analysis.py`, `snapshot.py` | Carte de distance, volume commun, image | Comme `test_distance_map` et `test_section_overlap_and_intersection` |
 

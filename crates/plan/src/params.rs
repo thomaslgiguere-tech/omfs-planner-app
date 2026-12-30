@@ -30,6 +30,10 @@ pub const ROOT_SAFETY_MARGIN: f64 = 3.0;
 pub const STAR_BELOW_FORAMEN: f64 = 5.0;
 /// opacity of the bone while the genioplasty cut is placed: the nerve canal shows through
 pub const CUT_BONE_ALPHA: f64 = 0.45;
+/// opacity of the mandible while the chin is moved and screws are placed
+pub const MOVE_BONE_ALPHA: f64 = 0.6;
+/// opacity of the chin segment shown where it was before its movement
+pub const CHIN_GHOST_ALPHA: f64 = 0.4;
 /// mm, guide body away from the saw path
 pub const GUIDE_THICKNESS: f64 = 3.0;
 /// Smoothing passes on the outside face only of an extracted guide.

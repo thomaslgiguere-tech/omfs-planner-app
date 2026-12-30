@@ -25,7 +25,10 @@ record! {
         pub frontal: f64 = params::CUT_FRONTAL_ANGLE,
         pub back_r: f64 = params::CUT_POSTERIOR_EXTENT,
         pub back_l: f64 = params::CUT_POSTERIOR_EXTENT,
+        /// Also while the chin is moved and while screws are placed.
         pub see_through: bool = true,
+        /// The segment where it was, while it is moved.
+        pub ghost: bool = true,
         /// The settings the present segment was cut with.
         pub applied: Json = Json::Null,
     }
@@ -86,6 +89,12 @@ fn state(case: &Case) -> Json {
     Json::obj([("cut", [g.below, g.profile, g.frontal, g.back_r, g.back_l].save()), ("source", g.source.save()), ("surface", case.at(g.source).map(|o| o.mesh.0.uid).save()), ("at", anchor(case).save())])
 }
 pub fn segment(case: &Case) -> Option<&crate::Object> { case.made_by(MADE_BY) }
+/// Where the segment was, once it has moved and until its movement is locked.
+pub fn ghost(case: &Case) -> Option<(&crate::Object, DAffine3)> {
+    let o = movement::segment(case, Preset::Genio).filter(|o| case.genio.ghost && o.visible)?;
+    let m = o.movement.as_ref().filter(|m| !m.locked)?;
+    (!o.pose.abs_diff_eq(m.preop, 1e-6)).then_some((o, m.preop))
+}
 /// The settings changed since the segment was cut.
 pub fn stale(case: &Case) -> bool { segment(case).is_some() && case.genio.applied != state(case) }
 
@@ -167,8 +176,15 @@ pub(crate) mod tests {
         assert!((s.mesh.max.z + 85.0).abs() < 1e-4 && (s.mesh.max.y - 40.0).abs() < 1e-4 && s.mesh.min.y == -5.0);
         let id = s.id;
         assert_eq!(s.movement.as_ref().unwrap().pivot_kind, "POG");
+        assert!(ghost(&e.case).is_none());
         e.edit("Avancer", |c| { c.get_mut(id).unwrap().movement.as_mut().unwrap().shift = [0.0, 6.0, 0.0]; movement::apply(c, id); Ok(()) }).unwrap();
         assert!((e.case.get(id).unwrap().pose.translation - DVec3::new(0.0, -6.0, 0.0)).length() < 1e-9);
+        // Its ghost stays exactly where it was cut, and leaves once the movement is locked.
+        let (g, at) = ghost(&e.case).unwrap();
+        assert!(g.id == id && at == DAffine3::IDENTITY);
+        e.edit("Verrouiller", |c| { c.get_mut(id).unwrap().movement.as_mut().unwrap().locked = true; Ok(()) }).unwrap();
+        assert!(ghost(&e.case).is_none());
+        e.undo();
         assert!(!stale(&e.case));
         e.edit("Régler", |c| { c.genio.profile = 10.0; Ok(()) }).unwrap();
         assert!(stale(&e.case));

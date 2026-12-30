@@ -501,7 +501,7 @@ fn genio_panel(app: &mut App, ui: &mut Panel) {
     if !app.case().genio.planned { if big(ui, "Placer le trait").clicked() { app.tell("Trait de génioplastie", genio::plan); } return; }
     app.tick(ui, "Montrer le trait et les étoiles", "", |c| c.genio.visible, |c, v| c.genio.visible = v);
     app.object_of(ui, "Os à couper", None, |o| matches!(o.role, Role::Bone | Role::Segment | Role::Part), |c| c.genio.source, |c, v| c.genio.source = v);
-    app.tick(ui, "Voir à travers l'os", "Racines et nerf visibles pendant le réglage", |c| c.genio.see_through, |c, v| c.genio.see_through = v);
+    see_through(app, ui);
     app.number(ui, "Sous les foramens", mm(-10.0, 30.0), |c| c.genio.below, |c, v| c.genio.below = v);
     app.number(ui, "Angle de profil (+ avant monte)", deg(-45.0, 45.0), |c| c.genio.profile, |c, v| c.genio.profile = v);
     app.number(ui, "Angle de face (+ gauche monte)", deg(-30.0, 30.0), |c| c.genio.frontal, |c, v| c.genio.frontal = v);
@@ -560,6 +560,9 @@ fn pivots(app: &mut App, ui: &mut Panel, id: Id) {
     }));
 }
 
+/// One setting for the cut, the movement and the screws.
+pub fn see_through(app: &mut App, ui: &mut Panel) { app.tick(ui, "Voir à travers la mandibule", "Pendant qu'on règle le trait, qu'on déplace le menton et qu'on place les vis", |c| c.genio.see_through, |c, v| c.genio.see_through = v); }
+
 fn genio_move(app: &mut App, ui: &mut Panel) {
     if app.case().frame.is_none() { return bad(ui, "Construisez d'abord le référentiel"); }
     let Some(o) = movement::segment(app.case(), Preset::Genio) else { return help(ui, "Coupez d'abord le menton (Génioplastie : trait)") };
@@ -568,6 +571,10 @@ fn genio_move(app: &mut App, ui: &mut Panel) {
     ui.label(RichText::new(name).strong());
     segment_head(app, ui, id);
     let m = app.case().get(id).unwrap().movement.clone().unwrap();
+    if !m.locked {
+        app.tick(ui, "Fantôme à la position de départ", "Le segment, en transparence, là où il était avant d'être déplacé", |c| c.genio.ghost, |c, v| c.genio.ghost = v);
+        see_through(app, ui);
+    }
     ui.add_enabled_ui(!m.locked, |ui| ui.horizontal(|ui| {
         ui.label("Axes");
         for (v, l) in [(false, "Référentiel"), (true, "Plan du trait")] { if ui.selectable_label(m.on_cut == v, l).clicked() && m.on_cut != v { app.now("Axes", |c| { movement::set_axes(c, id, v); Ok(()) }); } }

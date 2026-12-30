@@ -404,6 +404,7 @@ fn sleeves(app: &mut App, ui: &mut Panel, id: Id) {
         }));
     }
     ui.separator();
+    crate::panels::see_through(app, ui);
     ui.label(RichText::new("Trous").strong());
     ui.horizontal(|ui| { tool(app, ui, "Fixation (1 clic)", "Droit à travers le guide, sous le clic", Tool::Fixation); tool(app, ui, "Irrigation (2 clics)", "D'un point à l'autre, où vous voulez", Tool::Irrigation(None)); });
     app.number(ui, "Ø fixation", fine(0.5, 10.0), |c| c.guide.fixation, |c, v| c.guide.fixation = v);

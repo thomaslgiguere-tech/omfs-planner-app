@@ -125,7 +125,19 @@ impl App {
             }
             for (p, _) in genio::stars(case) { d.ball(p, 1.0, [1.0, 0.9, 0.1, 1.0]); }
             for k in ["MF_R", "MF_L"] { if let Some(l) = case.landmarks.get(k) { d.spot(Spot::Landmark(k.into()), l.at, 1.1, GREEN, String::new(), true); } }
-            if case.genio.see_through && let Some(id) = case.genio.source { d.faded.insert(id, 0.4); }
+            if case.genio.see_through && let Some(id) = case.genio.source { d.faded.insert(id, params::CUT_BONE_ALPHA as f32); }
+        }
+        // --- The chin where it was, and the mandible a little see-through, while it is moved or screws are placed.
+        if matches!(s, Section::Genio | Section::GenioMove) && let Some((o, was)) = genio::ghost(case) {
+            // A hair towards the eye: the whole mandible has its own chin at that very place.
+            let pose = Affine3A::from_translation(self.cam.back() * 0.3) * Affine3A::from_mat4(was.as_affine3().into());
+            d.meshes.push(Extra { mesh: o.mesh.0.clone(), pose, color: [o.color[0], o.color[1], o.color[2], params::CHIN_GHOST_ALPHA as f32], flat: false });
+        }
+        let screwing = matches!(self.tool, Tool::Screw(_)) || matches!(self.drag, Some(crate::view::Drag::Spot(Spot::Screw(..))));
+        let chin = movement::segment(case, Preset::Genio);
+        if case.genio.see_through && (screwing || s == Section::GenioMove && chin.is_some_and(|o| o.movement.as_ref().is_some_and(|m| !m.locked))) {
+            let bone = case.at(case.genio.source).or_else(|| ortho::bone(case, false));
+            for o in bone.into_iter().chain(chin.filter(|_| screwing)) { d.faded.insert(o.id, params::MOVE_BONE_ALPHA as f32); }
         }
         // --- Orthognathic cuts being drawn.
         if s == Section::Ortho && case.ortho.cuts_visible {
