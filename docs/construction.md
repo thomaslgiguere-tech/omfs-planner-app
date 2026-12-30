@@ -267,6 +267,8 @@ L'IA reste le programme Python actuel. Seul son installateur change pour Windows
 | # | Tu pourras | Sort | Source | Preuve |
 |---|---|---|---|---|
 | 6.1 | Dessiner et séparer un Le Fort I et une BSSO | Identique | `ortho_osteotomy.py`, `ortho_ui.py` | Volumes des segments égaux ; « coupe incomplète » signalée |
+| 6.1b | BSSO : points orange en haut (entrée) et au bord inférieur (sortie) ; entre les deux, le trait passe tout seul au milieu de l'épaisseur de l'os | Simplifié | Demande du chirurgien (2026-12-29) | Le trait passe par les points cliqués ; sur un os de forme connue, à 0,5 mm du milieu à mi-hauteur ; jamais plus près des dents que la distance réglée ; deux segments du premier coup ; sans point en bas, le trait d'avant, inchangé |
+| 6.1c | Voir le trait de Le Fort et de BSSO se former sous la souris avant de cliquer | Simplifié | Demande du chirurgien (2026-12-29) | Le trait montré est celui que le clic crée ; une image en moins de 33 ms sur le cas |
 | 6.2 | Bouger le Le Fort avec ses dents, voir les points et le plan occlusal | Identique | `ortho_movement.py` | Comme `test_lefort_movement` |
 | 6.3 | Suivre SNA, SNB, ANB, plan occlusal et cant en direct | Identique | `cephalometry.py`, `cephalometry_table.py` | Comme `test_cephalometry_live` |
 | 6.4 | Asseoir l'arcade du haut : ressorts, limites, carte des contacts | Identique | `occlusion.py`, `occlusion_prepare.py`, `occlusion_seating.py` | Comme `test_occlusion_springs_and_overlap` et `test_occlusion_anterior_limit` ; limites jamais dépassées |

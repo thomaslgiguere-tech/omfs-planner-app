@@ -75,12 +75,15 @@ pub fn begin(case: &mut Case, kind: Kind, direction: DVec3) -> Result<(), String
 
 /// A click on the bone: next point of the cut.
 pub fn click(case: &mut Case, kind: Kind, at: DVec3, view: DVec3) -> Result<(), String> {
-    let c = case.ortho.cuts.iter_mut().find(|c| c.kind == kind).ok_or("Tracez d'abord ce trait")?;
-    if kind.split() && c.vertical.len() < 2 {
+    add(case.ortho.cuts.iter_mut().find(|c| c.kind == kind).ok_or("Tracez d'abord ce trait")?, at, view);
+    Ok(())
+}
+/// What a click adds to a cut; also asked for the point under the mouse, before the click.
+pub fn add(c: &mut Cut, at: DVec3, view: DVec3) {
+    if c.kind.split() && c.vertical.len() < 2 {
         c.vertical.push(at);
         if c.vertical.len() == 2 { c.direction = view.normalize(); }
     } else { c.points.push(at); }
-    Ok(())
 }
 pub fn unclick(case: &mut Case, kind: Kind) { if let Some(c) = case.ortho.cuts.iter_mut().find(|c| c.kind == kind) && c.points.pop().is_none() { c.vertical.pop(); } }
 
@@ -114,9 +117,17 @@ pub struct Sheet {
     pub stopped: Stopped,
     /// mm from the whole path to the nearest lower tooth, seen from above.
     pub teeth_gap: Option<f64>,
+    /// mm from the split to the nerve canal, when it runs in the middle of the bone.
+    pub nerve_gap: Option<f64>,
+    /// BSSO: which orange points are exits on the lower border.
+    pub lower: Vec<bool>,
+    /// BSSO in the middle of the bone: its entry and exit lines.
+    pub lines: Vec<Vec<DVec3>>,
 }
 
-pub fn sheet(case: &Case, c: &Cut) -> Option<Sheet> { if c.kind.split() { split_sheet(case, c) } else { lefort_sheet(case, c) } }
+pub fn sheet(case: &Case, c: &Cut) -> Option<Sheet> { if c.kind.split() { split_sheet(case, c, true) } else { lefort_sheet(case, c) } }
+/// The same surface, without the distances to the teeth and the nerve: for the mouse.
+pub fn sheet_only(case: &Case, c: &Cut) -> Option<Sheet> { if c.kind.split() { split_sheet(case, c, false) } else { lefort_sheet(case, c) } }
 
 fn lefort_sheet(case: &Case, c: &Cut) -> Option<Sheet> {
     let (right, left) = (c.stops[0]?, c.stops[1]?);
@@ -143,7 +154,7 @@ fn lefort_sheet(case: &Case, c: &Cut) -> Option<Sheet> {
         across * *u + back * v + normal * (sum / weight)
     }).collect()).collect();
     rows.push(rows[rows_n - 1].iter().map(|p| *p - normal * params::ORTHO_PTM_DROP).collect());
-    Some(Sheet { rows, depth: 0.0, stopped: Stopped::Default, teeth_gap: None })
+    Some(Sheet { rows, depth: 0.0, stopped: Stopped::Default, teeth_gap: None, nerve_gap: None, lower: vec![], lines: vec![] })
 }
 
 /// Vertices of an object where the bone is cut: before any planned movement, on (down, into, along) axes from `o`.
@@ -152,7 +163,95 @@ fn seen(case: &Case, obj: &Object, o: DVec3, f: [DVec3; 3]) -> Vec<DVec3> {
     obj.mesh.verts.par_iter().map(|v| { let p = pose.transform_point3(v.as_dvec3()) - o; DVec3::new(p.dot(f[0]), p.dot(f[1]), p.dot(f[2])) }).collect()
 }
 
-fn split_sheet(case: &Case, c: &Cut) -> Option<Sheet> {
+/// Lines at the same share of their length, `n` points each.
+fn resampled(l: &[DVec3], n: usize) -> Vec<DVec3> {
+    let mut at = vec![0.0];
+    for w in l.windows(2) { at.push(at[at.len() - 1] + w[0].distance(w[1])); }
+    let total = at[at.len() - 1];
+    (0..n).map(|k| {
+        let s = total * k as f64 / (n - 1) as f64;
+        let i = at.partition_point(|a| *a < s).clamp(1, l.len() - 1);
+        l[i - 1].lerp(l[i], ((s - at[i - 1]) / (at[i] - at[i - 1]).max(1e-9)).clamp(0.0, 1.0))
+    }).collect()
+}
+fn eased(x: f64) -> f64 { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) }
+
+/// The split from its entry line to its exit line: both are followed, and between them it runs halfway between the two
+/// faces of the bone, never nearer to the teeth than asked for. Rows from top to bottom.
+fn middle(case: &Case, bone: &Object, upper: &[DVec3], lower: &[DVec3], into: DVec3) -> Vec<Vec<DVec3>> {
+    let length = |l: &[DVec3]| l.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
+    let n = ((length(upper).max(length(lower)) / params::ORTHO_BSSO_SPACING).ceil() as usize + 1).max(3);
+    let (u, l) = (resampled(upper, n), resampled(lower, n));
+    let m = ((u.iter().zip(&l).map(|(a, b)| a.distance(*b)).fold(0.0, f64::max) / params::ORTHO_BSSO_SPACING).ceil() as usize + 1).max(5);
+    // Across the bone at each column, from the cheek to the tongue.
+    let mid: Vec<DVec3> = u.iter().zip(&l).map(|(a, b)| (*a + *b) / 2.0).collect();
+    let mut across: Vec<DVec3> = vec![];
+    for k in 0..n {
+        let along = mid[(k + 1).min(n - 1)] - mid[k.saturating_sub(1)];
+        let a = along.cross(l[k] - u[k]).normalize_or(into);
+        let like = across.last().copied().unwrap_or(into);
+        across.push(if a.dot(like) < 0.0 { -a } else { a });
+    }
+    for _ in 0..3 { let o = across.clone(); for k in 0..n { across[k] = (o[k.saturating_sub(1)] + o[k] * 2.0 + o[(k + 1).min(n - 1)]).normalize_or(o[k]); } }
+    let reach = params::ORTHO_BSSO_THICKNESS_REACH;
+    let teeth: Vec<(&Object, DAffine3)> = if case.ortho.stop == Stop::Teeth { case.of_role(Role::Teeth).filter(|o| !is_upper(&o.name)).map(|o| (o, movement::preop(case, o).inverse())).collect() } else { vec![] };
+    let nerves: Vec<(&Object, DAffine3)> = case.of_role(Role::Nerve).map(|o| (o, movement::preop(case, o).inverse())).collect();
+    let step = length(&mid) / (n - 1) as f64;
+    let to = bone.pose.inverse();
+    // Every place the line crosses a surface, mm from the straight way between entry and exit.
+    let met = |mesh: &Mesh, inv: &DAffine3, p: DVec3, a: DVec3| -> Vec<f64> { mesh.crossings(inv.transform_point3(p).as_vec3(), inv.transform_vector3(a).as_vec3()).iter().map(|c| c.0 as f64).filter(|t| t.abs() < reach).collect() };
+    let base = |k: usize, r: usize| u[k].lerp(l[k], r as f64 / (m - 1) as f64);
+    // (halfway, as far as the teeth allow, as little as the bone allows)
+    let found: Vec<(Option<f64>, f64, f64)> = (0..n * m).into_par_iter().map(|i| {
+        let (k, r) = (i / m, i % m);
+        let (p, a) = (base(k, r), across[k]);
+        let t = met(&bone.mesh, &to, p, a);
+        let face = t.first().copied().zip(t.last().copied()).filter(|(a, b)| b - a > 1.0);
+        let first = |l: &[(&Object, DAffine3)]| l.iter().flat_map(|(o, inv)| met(&o.mesh, inv, p, a)).fold(f64::MAX, f64::min);
+        // The buccal cut stays outside the nerve; further back the split goes to the middle.
+        let past = (k as f64 * step - params::ORTHO_BSSO_LEAVE).max(0.0);
+        let stop = (first(&teeth) - case.ortho.teeth_distance).min(first(&nerves) - params::ORTHO_BSSO_MIN_WALL + past);
+        (face.map(|(a, b)| (a + b) / 2.0), stop, face.map_or(f64::MIN, |f| f.0 + params::ORTHO_BSSO_MIN_WALL))
+    }).collect();
+    let near = |i: usize| { let (k, r) = (i / m, i % m); (k.saturating_sub(1)..=(k + 1).min(n - 1)).flat_map(move |k| (r.saturating_sub(1)..=(r + 1).min(m - 1)).map(move |r| k * m + r)) };
+    // A tooth is met by a few lines only: its neighbours keep away as well.
+    let stop: Vec<f64> = (0..n * m).map(|i| near(i).map(|j| found[j].1).fold(f64::MAX, f64::min).max(found[i].2)).collect();
+    let mut by: Vec<Option<f64>> = (0..n * m).map(|i| found[i].0.map(|d| d.min(stop[i]))).collect();
+    while by.iter().any(|d| d.is_none()) {
+        let o = by.clone();
+        for i in 0..n * m { if o[i].is_none() { let l: Vec<f64> = near(i).filter_map(|j| o[j]).collect(); if !l.is_empty() { by[i] = Some(l.iter().sum::<f64>() / l.len() as f64); } } }
+        if by == o { by = vec![Some(0.0); n * m]; }
+    }
+    let mut by: Vec<f64> = by.into_iter().flatten().collect();
+    for _ in 0..6 { by = (0..n * m).map(|i| { let l: Vec<f64> = near(i).map(|j| by[j]).collect(); (l.iter().sum::<f64>() / l.len() as f64).min(stop[i]) }).collect(); }
+    (0..m).map(|r| (0..n).map(|k| {
+        let t = r as f64 / (m - 1) as f64;
+        let w = eased(t.min(1.0 - t) / params::ORTHO_BSSO_JOIN) * eased(k as f64 * step / params::ORTHO_BSSO_LEAVE);
+        // The clicked lines are followed as they are; between them the teeth come first.
+        let d = by[k * m + r] * w;
+        base(k, r) + across[k] * if r == 0 || r == m - 1 { d } else { d.min(stop[k * m + r]) }
+    }).collect()).collect()
+}
+
+/// Past its last points the split leaves the bone by the shortest way: straight on, or through the lingual face.
+fn way_out(bone: &Object, rows: &[Vec<DVec3>], down: DVec3, into: DVec3) -> DVec3 {
+    let to = bone.pose.inverse();
+    let far = |u: DVec3| rows.iter().map(|r| {
+        let p = r[r.len() - 1];
+        let t: Vec<f64> = bone.mesh.crossings(to.transform_point3(p).as_vec3(), to.transform_vector3(u).as_vec3()).iter().map(|c| c.0 as f64).filter(|t| *t > 0.0).collect();
+        let (near, beyond): (Vec<f64>, Vec<f64>) = t.into_iter().partition(|t| *t < params::ORTHO_BSSO_EXIT_REACH);
+        // Still in the bone that far: no way out there.
+        if beyond.len() % 2 == 1 { 1e3 } else { near.into_iter().fold(0.0, f64::max) }
+    }).fold(0.0, f64::max);
+    let level = |v: DVec3| (v - down * v.dot(down)).normalize_or(into);
+    let e = rows[0].len();
+    let on = level(rows.iter().map(|r| r[e - 1] - r[e - 3]).sum::<DVec3>());
+    let (a, b) = (far(on), far(level(into)));
+    let (u, t) = if a <= b { (on, a) } else { (level(into), b) };
+    u * (t.min(params::ORTHO_BSSO_EXIT_REACH) + 2.0)
+}
+
+fn split_sheet(case: &Case, c: &Cut, measure: bool) -> Option<Sheet> {
     if c.vertical.len() < 2 { return None; }
     let (top, bottom) = (c.vertical[0], c.vertical[1]);
     let down = (bottom - top).normalize_or_zero();
@@ -191,6 +290,68 @@ fn split_sheet(case: &Case, c: &Cut) -> Option<Sheet> {
     let outside = top - into * params::ORTHO_BSSO_OUTSIDE;
     let n = (((params::ORTHO_BSSO_OUTSIDE + depth) / params::ORTHO_BSSO_SPACING).ceil() as usize + 1).max(2);
     let mut path: Vec<DVec3> = (0..n).map(|k| outside.lerp(corner, k as f64 / (n - 1) as f64)).collect();
+    // The bone's height around each point of the path.
+    let bone = case.get(c.source)?;
+    let pose = bone.pose;
+    let q: Vec<DVec3> = bone.mesh.verts.par_iter().step_by(2).map(|v| { let p = pose.transform_point3(v.as_dvec3()) - top; DVec3::new(p.dot(down), p.dot(into), p.dot(along)) }).collect();
+    let span = |p: DVec3| {
+        let (x, y) = ((p - top).dot(into), (p - top).dot(along));
+        q.iter().filter(|q| (q.y - x).powi(2) + (q.z - y).powi(2) < params::ORTHO_BSSO_HEIGHT_RADIUS.powi(2)).fold(None, |s: Option<(f64, f64)>, q| Some(s.map_or((q.x, q.x), |s| (s.0.min(q.x), s.1.max(q.x)))))
+    };
+    let m = params::ORTHO_BSSO_HEIGHT_MARGIN;
+    let whole = |path: &[DVec3]| -> Vec<(f64, f64)> {
+        let spans: Vec<Option<(f64, f64)>> = path.par_iter().map(|p| span(*p)).collect();
+        let near = |k: usize| spans.iter().enumerate().filter_map(|(i, s)| s.map(|s| (i.abs_diff(k), s))).min_by_key(|x| x.0).map_or((-10.0, height + 10.0), |x| x.1);
+        let full: Vec<(f64, f64)> = (0..path.len()).map(near).collect();
+        (0..path.len()).map(|k| full[k.saturating_sub(2)..(k + 3).min(full.len())].iter().fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)))).collect()
+    };
+    // An orange point near the lower border is where the split comes out.
+    let lower: Vec<bool> = c.points.par_iter().map(|p| {
+        let h = (*p - top).dot(down);
+        let (a, b) = span(*p).unwrap_or((0.0, height));
+        b - h < height * params::ORTHO_BSSO_LOWER_SHARE && b - h < h - a
+    }).collect();
+    if lower.contains(&true) && lower.contains(&false) {
+        // The buccal cut goes down to the lower border and, there, to the middle of it.
+        let near: Vec<&DVec3> = q.iter().filter(|q| q.z.abs() < params::ORTHO_BSSO_SPACING && q.y > -params::ORTHO_BSSO_OUTSIDE && q.y < params::ORTHO_BSSO_THICKNESS_REACH * 2.0).collect();
+        let border = near.iter().map(|q| q.x).fold(height, f64::max);
+        let (sum, k) = near.iter().filter(|q| q.x > border - 0.5).fold((0.0, 0), |s, q| (s.0 + q.y, s.1 + 1));
+        let under = top + down * border + into * if k > 0 { (sum / k as f64).max(depth) } else { depth };
+        let line = |low: bool| {
+            let from = if low { under } else { corner };
+            let mut p: Vec<DVec3> = c.points.iter().zip(&lower).filter(|x| *x.1 == low).map(|x| *x.0).collect();
+            // Seen from below one may click from back to front.
+            if p[0].distance(from) > p[p.len() - 1].distance(from) { p.reverse(); }
+            let l: Vec<DVec3> = std::iter::once(from).chain(p).collect();
+            smooth_line(&l, params::ORTHO_SMOOTH_STEPS * 2)
+        };
+        let lines = vec![line(false), line(true)];
+        let inner = middle(case, bone, &lines[0], &lines[1], into);
+        let out = way_out(bone, &inner, down, into);
+        let k = ((out.length() / params::ORTHO_BSSO_SPACING).ceil() as usize).max(1);
+        let r = inner.len();
+        let mut rows: Vec<Vec<DVec3>> = inner.iter().enumerate().map(|(i, row)| {
+            let t = i as f64 / (r - 1) as f64;
+            let (out_here, stop) = (outside + down * border * t, row[0]);
+            let end = row[row.len() - 1];
+            (0..n - 1).map(|k| out_here.lerp(stop, k as f64 / (n - 1) as f64)).chain(row.iter().copied()).chain((1..=k).map(|j| end + out * j as f64 / k as f64)).collect()
+        }).collect();
+        // Above the entry and under the exit, straight through what is left of the bone.
+        let past = |row: &[DVec3], low: bool| -> Vec<DVec3> { whole(row).iter().zip(row).map(|(s, p)| { let h = (*p - top).dot(down); *p + down * if low { (s.1 - h).max(0.0) + m } else { (s.0 - h).min(0.0) - m } }).collect() };
+        let (first, last) = (past(&rows[0], false), past(&rows[r - 1], true));
+        rows.insert(0, first);
+        rows.push(last);
+        let mut s = Sheet { rows, depth, stopped, teeth_gap: None, nerve_gap: None, lower, lines };
+        if measure {
+            let mesh = surface(&s);
+            mesh.bvh();
+            let nearest = |o: &Object| { let p = movement::preop(case, o); o.mesh.verts.par_iter().filter_map(|v| mesh.nearest_within(p.transform_point3(v.as_dvec3()).as_vec3(), 10.0).map(|n| n.distance as f64)).reduce(|| f64::MAX, f64::min) };
+            let least = |l: &mut dyn Iterator<Item = &Object>| Some(l.map(nearest).fold(f64::MAX, f64::min)).filter(|d| *d < f64::MAX);
+            s.teeth_gap = least(&mut case.of_role(Role::Teeth).filter(|o| !is_upper(&o.name)));
+            s.nerve_gap = least(&mut case.of_role(Role::Nerve));
+        }
+        return Some(s);
+    }
     if !c.points.is_empty() {
         let mut flat = vec![corner];
         flat.extend(c.points.iter().map(|q| *q - down * (*q - top).dot(down)));
@@ -199,7 +360,7 @@ fn split_sheet(case: &Case, c: &Cut) -> Option<Sheet> {
         let e = curve.len();
         path.push(curve[e - 1] + (curve[e - 1] - curve[e - 2]).normalize_or_zero() * params::ORTHO_BSSO_EXIT);
     }
-    let gap = path.windows(2).map(|w| {
+    let gap = if !measure { f64::MAX } else { path.windows(2).map(|w| {
         let (a, b) = ((w[0] - top).reject_from_normalized(down), (w[1] - top).reject_from_normalized(down));
         let (a, b) = ([a.dot(into), a.dot(along)], [b.dot(into), b.dot(along)]);
         let d = [b[0] - a[0], b[1] - a[1]];
@@ -208,21 +369,10 @@ fn split_sheet(case: &Case, c: &Cut) -> Option<Sheet> {
             let t = ((r[0] * d[0] + r[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-12)).clamp(0.0, 1.0);
             (r[0] - t * d[0]).hypot(r[1] - t * d[1])
         }).reduce(|| f64::MAX, f64::min)
-    }).fold(f64::MAX, f64::min);
-    // The bone's height around each point of the path.
-    let bone = case.get(c.source)?;
-    let pose = bone.pose;
-    let q: Vec<DVec3> = bone.mesh.verts.par_iter().step_by(2).map(|v| { let p = pose.transform_point3(v.as_dvec3()) - top; DVec3::new(p.dot(down), p.dot(into), p.dot(along)) }).collect();
-    let spans: Vec<Option<(f64, f64)>> = path.par_iter().map(|p| {
-        let (x, y) = ((*p - top).dot(into), (*p - top).dot(along));
-        q.iter().filter(|q| (q.y - x).powi(2) + (q.z - y).powi(2) < params::ORTHO_BSSO_HEIGHT_RADIUS.powi(2)).fold(None, |s: Option<(f64, f64)>, q| Some(s.map_or((q.x, q.x), |s| (s.0.min(q.x), s.1.max(q.x)))))
-    }).collect();
-    let near = |k: usize| spans.iter().enumerate().filter_map(|(i, s)| s.map(|s| (i.abs_diff(k), s))).min_by_key(|x| x.0).map_or((-10.0, height + 10.0), |x| x.1);
-    let full: Vec<(f64, f64)> = (0..path.len()).map(near).collect();
-    let m = params::ORTHO_BSSO_HEIGHT_MARGIN;
-    let around = |k: usize| full[k.saturating_sub(2)..(k + 3).min(full.len())].iter().fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
-    let rows = [0, 1].map(|low| path.iter().enumerate().map(|(k, p)| { let (a, b) = around(k); *p + down * if low == 0 { (a - m).min(-m) } else { (b + m).max(height + m) } }).collect()).to_vec();
-    Some(Sheet { rows, depth, stopped, teeth_gap: (!outline.is_empty()).then_some(gap) })
+    }).fold(f64::MAX, f64::min) };
+    let full = whole(&path);
+    let rows = [0, 1].map(|low| path.iter().enumerate().map(|(k, p)| { let (a, b) = full[k]; *p + down * if low == 0 { (a - m).min(-m) } else { (b + m).max(height + m) } }).collect()).to_vec();
+    Some(Sheet { rows, depth, stopped, teeth_gap: (measure && !outline.is_empty()).then_some(gap), nerve_gap: None, lower, lines: vec![] })
 }
 
 /// The cutting surface as a mesh, to be drawn.
@@ -444,5 +594,63 @@ pub(crate) mod tests {
         assert!((t.depth - 3.0).abs() < 1e-4 && (t.teeth_gap.unwrap() - 2.0).abs() < 1.0);
         c.ortho.stop = Stop::Nerve;
         assert_eq!(s(&c).stopped, Stopped::Nerve);
+    }
+
+    /// The mandible of the case, its left side bent: halfway between its faces at x = 25 + 4 sin.
+    fn bent() -> (Case, impl Fn(f64) -> f64) {
+        let mut c = ortho_case();
+        let half = |z: f64| 25.0 + 4.0 * (std::f64::consts::PI * (z + 92.5) / 25.0).sin();
+        let o = c.objects.iter_mut().find(|o| o.name == "Mandibule").unwrap();
+        let mut m = Mesh::new(o.mesh.verts.clone(), o.mesh.tris.clone());
+        m = fine(m);
+        let v = m.verts.iter().map(|p| if p.x > 12.0 { Vec3::new(p.x + ((half(p.z as f64) - 25.0) * ((p.x as f64 - 12.0) / 7.0).min(1.0)) as f32, p.y, p.z) } else { *p }).collect();
+        o.mesh = Mesh::new(v, m.tris.clone()).into();
+        (c, half)
+    }
+    const TOP: [[f64; 3]; 2] = [[25.0, 50.0, -67.5], [22.0, 70.0, -67.5]];
+    const LOW: [[f64; 3]; 2] = [[26.0, 48.0, -92.5], [23.0, 66.0, -92.5]];
+    fn drawn(c: &mut Case, orange: &[[f64; 3]]) -> Sheet {
+        let view = -DVec3::X;
+        begin(c, Kind::BssoL, view).unwrap();
+        for p in [[31.0, 30.0, -68.0], [31.0, 30.0, -92.0]].iter().chain(orange) { click(c, Kind::BssoL, (*p).into(), view).unwrap(); }
+        sheet(c, cut(c, Kind::BssoL).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_split_runs_in_the_middle_of_the_bone_between_its_entry_and_its_exit() {
+        let (mut c, half) = bent();
+        let l = [TOP[0], TOP[1], LOW[0], LOW[1]];
+        let s = drawn(&mut c, &l);
+        assert_eq!(s.lower, [false, false, true, true]);
+        let m = surface(&s);
+        for p in l { assert!(m.nearest(DVec3::from(p).as_vec3()).distance < 0.3, "{p:?} {}", m.nearest(DVec3::from(p).as_vec3()).distance); }
+        // Halfway up, well past the turn and before the way out.
+        for y in [42.0, 50.0, 58.0] { for z in [-76.0, -80.0, -84.0] {
+            let t = m.crossings(Vec3::new(0.0, y, z), Vec3::X);
+            let x = t.iter().map(|t| t.0 as f64).min_by(|a, b| (a - half(z as f64)).abs().total_cmp(&(b - half(z as f64)).abs())).unwrap();
+            assert!((x - half(z as f64)).abs() < 0.5, "{y} {z}: {x} {}", half(z as f64));
+        } }
+        let said = separate(&mut c, false, &Default::default()).unwrap();
+        assert!(said.starts_with("2 segments"), "{said}");
+        // The order of the clicks does not count, only which line they are on; from back to front as well.
+        for l in [[LOW[0], TOP[0], LOW[1], TOP[1]], [TOP[0], TOP[1], LOW[1], LOW[0]]] {
+            let (mut c, _) = bent();
+            assert_eq!(drawn(&mut c, &l).rows, s.rows);
+        }
+    }
+
+    #[test]
+    fn the_split_keeps_away_from_the_teeth_and_without_exit_points_goes_straight_down() {
+        let (mut c, _) = bent();
+        let old = drawn(&mut c, &TOP);
+        assert!(old.lines.is_empty() && old.rows.len() == 2);
+        assert!(old.rows[0].iter().zip(&old.rows[1]).all(|(a, b)| (*a - *b).truncate().length() < 1e-9));
+        // A tooth in the upper half, across the middle.
+        c.add("Dents du bas", Role::Teeth, fine(block(DVec3::new(25.0, 52.0, -76.0), [DVec3::X, DVec3::Y, DVec3::Z], DVec3::new(6.0, 10.0, 9.0))));
+        let s = drawn(&mut c, &[[30.0, 50.0, -67.5], [29.0, 70.0, -67.5], LOW[0], LOW[1]]);
+        let g = s.teeth_gap.unwrap();
+        assert!(g > c.ortho.teeth_distance - 0.7, "{g}");
+        c.ortho.stop = Stop::Nerve;
+        assert!(sheet(&c, cut(&c, Kind::BssoL).unwrap()).unwrap().teeth_gap.unwrap() < g);
     }
 }

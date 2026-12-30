@@ -502,6 +502,18 @@ pub const ORTHO_BSSO_EXIT: f64 = 6.0;
 pub const ORTHO_BSSO_HEIGHT_RADIUS: f64 = 4.0;
 /// mm the split reaches above and below the bone
 pub const ORTHO_BSSO_HEIGHT_MARGIN: f64 = 5.0;
+/// an orange point in this lower share of the blue cut's height, above the bone's lower border, is an exit point
+pub const ORTHO_BSSO_LOWER_SHARE: f64 = 1.0 / 3.0;
+/// mm along the split before it runs in the middle of the bone
+pub const ORTHO_BSSO_LEAVE: f64 = 5.0;
+/// share of the height, below the entry and above the exit, where the split joins the middle of the bone
+pub const ORTHO_BSSO_JOIN: f64 = 0.25;
+/// mm on each side of the split where the bone's two faces are looked for
+pub const ORTHO_BSSO_THICKNESS_REACH: f64 = 15.0;
+/// mm of bone left at least outside a split pushed out by the teeth
+pub const ORTHO_BSSO_MIN_WALL: f64 = 1.0;
+/// mm the split's end looks for its way out of the bone
+pub const ORTHO_BSSO_EXIT_REACH: f64 = 20.0;
 /// mm between samples of the split's path
 pub const ORTHO_BSSO_SPACING: f64 = 1.5;
 /// mm: thickness of the simulated saw cut

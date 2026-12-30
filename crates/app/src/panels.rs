@@ -596,7 +596,7 @@ fn genio_move(app: &mut App, ui: &mut Panel) {
 }
 
 fn ortho_panel(app: &mut App, ui: &mut Panel) {
-    help(ui, "Le Fort : de face, cliquez les points de la coupe puis Entrée ; les stops postérieurs viennent des repères PTM, ou d'un clic de chaque côté. BSSO : de côté, 2 points bleus sur la corticale vestibulaire, puis des points orange vers l'arrière jusqu'au cortex lingual.");
+    help(ui, "Le Fort : de face, cliquez les points de la coupe puis Entrée ; les stops postérieurs viennent des repères PTM, ou d'un clic de chaque côté. BSSO : de côté, 2 points bleus sur la corticale vestibulaire ; des points orange en haut, là où le trait entre ; puis, vu d'en dessous, sur le bord inférieur, là où il sort. Entre les deux, il passe seul au milieu de l'os.");
     app.tick(ui, "Montrer les traits", "", |c| c.ortho.cuts_visible, |c, v| c.ortho.cuts_visible = v);
     for (upper, title, kinds) in [(true, "Maxillaire", &[Kind::Lefort][..]), (false, "Mandibule", &[Kind::BssoR, Kind::BssoL][..])] {
         boxed(ui, title, |ui| ui.push_id(title, |ui| {
@@ -641,10 +641,14 @@ fn one_cut(app: &mut App, ui: &mut Panel, k: Kind) {
     if k.split() {
         help(ui, format!("{} points bleus, {} orange. Glissez-les pour les corriger", c.vertical.len(), c.points.len()));
         if let Some(s) = app.sheet(k).cloned() {
+            let low = s.lower.iter().filter(|l| **l).count();
+            if s.lines.is_empty() { if !c.points.is_empty() { help(ui, if low == 0 { "Aucun point sur le bord inférieur : le trait descend tout droit" } else { "Aucun point en haut : le trait est tout droit" }); } }
+            else { good(ui, format!("{} en haut, {low} en bas : le trait passe au milieu de l'os", s.lower.len() - low)); }
             let d = s.depth;
             let (ok, t) = match s.stopped { Stopped::Teeth => (true, format!("Arrêt en dehors des dents : {d:.1} mm de profondeur")), Stopped::Nerve => (true, format!("Arrêt au nerf : {d:.1} mm de profondeur")), Stopped::TooClose => (false, format!("Dents trop près de la corticale : {d:.1} mm au minimum")), Stopped::Default => (false, format!("Ni dents ni nerf trouvés : {d:.1} mm par défaut")) };
             mark(ui, ok, t);
             if let Some(g) = s.teeth_gap { mark(ui, g >= app.case().ortho.teeth_distance / 2.0, format!("Dent la plus proche du trait : {g:.1} mm")); }
+            if let Some(g) = s.nerve_gap { if g < 0.3 { mark(ui, false, "Le trait touche ou croise le canal du nerf"); } else { help(ui, format!("Canal du nerf à {g:.1} mm du trait")); } }
         }
     } else {
         help(ui, format!("{} points. Glissez-les pour les corriger", c.points.len()));

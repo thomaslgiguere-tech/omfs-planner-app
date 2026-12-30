@@ -71,6 +71,8 @@ Les points à confirmer sont dans `journal.md`.
 | Aperçu sous la souris entre deux clics : vis, tube d'irrigation, renfort ; une ligne pour le texte et les ressorts | Identique | 3 et 4 | `screws.py`, `sleeves.py` | à essayer |
 | Tissus mous | Simplifié | 6 | `soft_tissue.py` | à essayer ; chiffres pas comparés |
 | Le Fort I, BSSO | Identique | 6 | `ortho_osteotomy.py`, `ortho_movement.py` | à essayer |
+| BSSO : points orange en haut et au bord inférieur ; entre les deux, le trait passe au milieu de l'épaisseur de l'os | Simplifié | 6 | Demande du chirurgien (2026-12-29) | à essayer |
+| Aperçu du trait de Le Fort et de BSSO sous la souris | Simplifié | 6 | Demande du chirurgien (2026-12-29) | à essayer |
 | Occlusion, ressorts, assise | Identique | 6 | `occlusion*.py` | à essayer |
 | Occlusion segmentaire, report sur l'os | Identique | 6 | `occlusion_segments.py`, `bony_segments.py` | à essayer |
 | Occlusion validée, mandibule qui suit le Le Fort | Identique | 6 | `occlusion_record.py`, `mandible_snap.py` | à essayer |
@@ -92,9 +94,9 @@ Les points à confirmer sont dans `journal.md`.
 | Effacer et combler, densifier, boucher | Identique | 4 | `trim.py` | à essayer |
 | Coupe plane | Identique | 4 | `trim.py` | à essayer |
 | Manchons, trous de fixation et d'irrigation | Identique | 4 | `sleeves.py` ; essai `parite_guide` | à essayer ; mêmes chiffres que Blender |
+| Intrados protégé : ce qu'on ajoute au guide est coupé tout seul là où il dépasse vers l'os | Simplifié | 4 | Demande du chirurgien (2026-12-29) | à essayer |
 | Pins, bras, renforts | Identique | 4 | `pins.py` ; essai `parite_guide` | à essayer ; mêmes chiffres que Blender |
 | Méga Boolean | Remplacé | 4 | La recette fait l'ordre toute seule | à essayer |
-| Intrados protégé : ce qu'on ajoute au guide est coupé tout seul là où il dépasse vers l'os | Simplifié | 4 | Demande du chirurgien (2026-12-29) | à essayer |
 | Texte gravé ou en relief | Identique | 4 | `text_labels.py` | à essayer |
 | Base de modèle | Identique | 4 | `model_base.py` | à essayer |
 | Contrôle de l'occlusion avec le STL « bite » | Identique | 4 | `model_base.py` | à essayer sur un vrai bite |
