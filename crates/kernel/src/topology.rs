@@ -71,10 +71,10 @@ pub fn neighbours(n: usize, tris: &[Tri]) -> Lists {
     Lists::new(n, around.iter().enumerate().flat_map(|(v, l)| l.iter().map(move |k| (v as u32, *k))))
 }
 
-struct Joined(Vec<u32>);
+pub(crate) struct Joined(pub Vec<u32>);
 impl Joined {
-    fn root(&mut self, mut i: u32) -> u32 { while self.0[i as usize] != i { let p = self.0[self.0[i as usize] as usize]; self.0[i as usize] = p; i = p; } i }
-    fn join(&mut self, a: u32, b: u32) { let (a, b) = (self.root(a), self.root(b)); if a != b { self.0[a.max(b) as usize] = a.min(b); } }
+    pub fn root(&mut self, mut i: u32) -> u32 { while self.0[i as usize] != i { let p = self.0[self.0[i as usize] as usize]; self.0[i as usize] = p; i = p; } i }
+    pub fn join(&mut self, a: u32, b: u32) { let (a, b) = (self.root(a), self.root(b)); if a != b { self.0[a.max(b) as usize] = a.min(b); } }
 }
 
 /// Piece number of each triangle (pieces touch by a vertex or more), and how many pieces.

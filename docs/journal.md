@@ -189,3 +189,13 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **131.** L'enveloppe reconnaît où l'examen s'arrête : faces plates, et cylindre avec cônes d'un CBCT. Elle continue par-dessus. Essayé sur une tête inventée et une peau de CBCT anonymisée.
 - [ ] **132.** Quand l'examen s'arrête aux sourcils, la hauteur du crâne est devinée, probablement trop basse. Faut-il un réglage pour tirer le dessus vers le haut ?
 - [ ] **133.** Un artéfact ou un appui-tête compris dans la peau est enveloppé avec elle : nettoyer la peau avant.
+
+## S. Carte d'épaisseur (2026-12-30)
+
+- [ ] **134.** « Carte d'épaisseur », dans « Vérifier et exporter », pour toutes les pièces : rouge sous le minimum, puis orange et jaune jusqu'au double. La valeur se lit sous la souris. Affichage seulement ; les couleurs partent quand le panneau se ferme ou qu'on prend un pinceau.
+- [ ] **135.** Départ : 1,0 mm. C'est un chiffre provisoire, pas une valeur vérifiée pour sa résine. Quelle épaisseur minimale pour la résine habituelle ? Le chiffre choisi est gardé d'une séance à l'autre.
+- [ ] **136.** « Échelle d'impression » : à 50 %, une paroi de 2 mm compte pour 1 mm. Revient à 100 % à chaque ouverture, exprès.
+- [ ] **137.** Un bouton par endroit mince, du plus mince au plus épais (12 au plus) : la vue y va. « caché » : l'endroit est à l'intérieur ou derrière ; « Coupe et analyses » le découvre.
+- [ ] **138.** Une arête d'au moins 45° n'est pas comptée comme mince ; un bord plus effilé l'est. Bonne limite ?
+- [ ] **139.** Mesurée tous les 0,5 mm (plus espacé sur une très grande pièce, et c'est dit) : un défaut plus petit peut échapper. Les points de moins de 1 mm² sont comptés, sans bouton.
+- [ ] **140.** Une mandibule segmentée anonymisée donne 68 endroits sous 1,0 mm, dont de petites cavités internes. Utile sur un guide ou un splint ; trop bavard sur un os ?

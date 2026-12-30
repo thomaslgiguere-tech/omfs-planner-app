@@ -33,6 +33,7 @@ pub mod splint;
 pub mod strap;
 pub mod wrap;
 pub mod studio;
+pub mod thickness;
 pub mod tissue;
 pub mod text;
 

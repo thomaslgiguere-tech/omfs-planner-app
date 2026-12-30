@@ -18,6 +18,7 @@ pub struct Ui {
     pub studio: crate::studio::Ui,
     pub strap: crate::straps::Ui,
     pub wrap: crate::wraps::Ui,
+    pub thick: crate::thick::Ui,
     pub begin: crate::begin::Ui,
     pub print: crate::print::Ui,
     /// The model whose settings changed: made again when the hand lets go.
@@ -30,6 +31,8 @@ pub struct Ui {
 }
 
 pub fn decor(app: &App, d: &mut Decor) {
+    // First: the coloured surface takes the place of the piece, and of what is drawn on it.
+    crate::thick::decor(app, d);
     crate::bite::decor(app, d);
     crate::splints::decor(app, d);
     crate::workshop::decor(app, d);

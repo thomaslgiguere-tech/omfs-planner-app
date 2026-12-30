@@ -377,6 +377,12 @@ pub const TEXT_OVERLAP: f64 = 0.3;
 pub const TEXT_MIN_HEIGHT: f64 = 2.0;
 /// mm of material that must stay under an engraving
 pub const PRINT_MIN_WALL: f64 = 0.5;
+/// mm once printed, thickness map: red below. To start with; it depends on the resin, the surgeon has the last word
+pub const THICK_MIN: f64 = 1.0;
+/// mm between the places looked at, and what is only said to be thick
+pub const THICK_STEP: f64 = 0.5;
+pub const THICK_MOST: f64 = 12.0;
+pub const THICK_RED: [f32; 4] = [0.88, 0.08, 0.10, 1.0];
 /// mm from the highest cusp tip to the flat base (case1 by hand: lower 15.9, upper 34.4 with the palate)
 pub const MODEL_HEIGHT: f64 = 20.0;
 /// mm: the scan is cut at least this far above the base, so a wall always remains

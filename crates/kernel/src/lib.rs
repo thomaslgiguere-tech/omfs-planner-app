@@ -13,6 +13,7 @@ pub mod repair;
 pub mod sculpt;
 pub mod shapes;
 pub mod solid;
+pub mod thickness;
 pub mod tissue;
 pub mod topology;
 pub mod volume;

@@ -149,6 +149,21 @@ impl Mesh {
         Mesh::new(v, t)
     }
 
+    /// The same triangles in the same order, for the eye: edges sharper than `angle` (degrees) stay sharp.
+    pub fn shaded(&self, angle: f32) -> Mesh {
+        let (from, normals, tris) = crate::topology::crisp(self, angle);
+        let out = Mesh::new(from.iter().map(|i| self.verts[*i as usize]).collect(), tris);
+        let _ = out.normals.set(normals);
+        out
+    }
+    /// Only some triangles, lit as they were in the whole.
+    pub fn part_shaded(&self, keep: impl Fn(u32) -> bool) -> Mesh {
+        let n = self.normals();
+        let (out, from) = self.part(keep);
+        let _ = out.normals.set(from.iter().map(|i| n[*i as usize]).collect());
+        out
+    }
+
     /// Only some triangles, unused vertices dropped; also the original number of each vertex kept.
     pub fn part(&self, keep: impl Fn(u32) -> bool) -> (Mesh, Vec<u32>) {
         let mut number = vec![u32::MAX; self.verts.len()];

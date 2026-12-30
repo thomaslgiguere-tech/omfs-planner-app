@@ -701,7 +701,7 @@ impl App {
         }
         if self.tool == Tool::Cuts && self.drag.is_none() { crate::bite::hover(self, p); }
         if crate::workshop::free(&self.tool) && self.drag.is_none() { crate::workshop::hover(self, p); }
-        if self.tool != Tool::None || !self.decor.spots.is_empty() { self.panes[3].dirty = true; }
+        if self.tool != Tool::None || !self.decor.spots.is_empty() || crate::thick::on(self) { self.panes[3].dirty = true; }
         if let Some(Drag::Press { from, shift }) = self.drag && (p - from).length() > CLICK_MOVE {
             self.drag = Some(if shift { Drag::Pan } else { Drag::Orbit { from, start: self.cam } });
         }

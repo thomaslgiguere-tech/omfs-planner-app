@@ -84,7 +84,7 @@ pub fn decor(app: &App, d: &mut Decor) {
             for (i, p) in c.splint.cover.iter().enumerate() { if on.contains(&p.on) && let Some(o) = c.get(p.on) { d.spot(Spot::Cover(i), o.pose.transform_point3(p.at), r, params::SPLINT_BALL_COLOUR, String::new(), true); } }
         }
     }
-    if c.splint.show_relief && let Some(((id, _), l)) = &u.zones && let Some(o) = c.get(*id).filter(|o| o.visible) {
+    if c.splint.show_relief && let Some(((id, _), l)) = &u.zones && let Some(o) = c.get(*id).filter(|o| o.visible && d.faded.get(id) != Some(&0.0)) {
         for (m, k) in l { d.meshes.push(Extra { mesh: m.clone(), pose: pose(o), color: *k, flat: false }); }
     }
 }
@@ -370,6 +370,7 @@ pub fn finish(app: &mut App, ui: &mut Panel, id: Id) {
         }
         if ui.button("Exporter le STL…").clicked() { export(app, id, name); }
     });
+    crate::thick::panel(app, ui, id);
     let Some(k) = app.ui.more.splint.checks.lock().unwrap().get(&id).filter(|k| k.0 == uid).map(|k| k.1.clone()) else { return };
     if k.open > 0 { bad(ui, format!("{} arêtes ouvertes", k.open)); } else { mark(ui, k.volume > 0.0, if k.volume > 0.0 { "Maillage fermé" } else { "Maillage à l'envers (Mode création : Réparer)" }); }
     if k.crossings > 0 { bad(ui, format!("Surface qui se croise : {} triangles", k.crossings)); }

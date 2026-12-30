@@ -9,6 +9,7 @@ mod refresh;
 mod snapshot;
 mod splints;
 mod straps;
+mod thick;
 mod wraps;
 mod studio;
 mod table;

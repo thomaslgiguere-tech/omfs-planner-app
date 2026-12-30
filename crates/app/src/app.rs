@@ -503,6 +503,7 @@ impl eframe::App for App {
         crate::workshop::before_frame(self);
         crate::straps::before_frame(self);
         crate::wraps::before_frame(self);
+        crate::thick::before_frame(self);
         crate::studio::before_frame(self);
         self.answer_calls();
         self.events(&ctx);
