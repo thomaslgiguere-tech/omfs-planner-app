@@ -119,7 +119,7 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **79.** BSSO : un point orange près du bord inférieur devient une sortie (orange foncé), les autres sont des entrées. Sans point en bas, le trait descend tout droit, comme avant.
 - [ ] **80.** Entre l'entrée et la sortie, le trait passe au milieu de l'épaisseur. Sur le cas d'essai : à 0,4 mm du milieu à gauche et 0,1 mm à droite (valeur du milieu), trois segments du premier coup.
 - [ ] **81.** Avec ce trait, le trait vertical descend jusqu'au milieu du bord inférieur, même si le point bleu du bas est plus haut.
-- [ ] **82.** **Nerf :** sur le cas d'essai, le milieu de l'os tombe sur le canal du nerf. Le trait vertical reste en dehors du canal, mais plus loin le trait le croise. Le panneau le dit. Veux-tu que tout le trait passe en dehors du nerf, donc un peu moins au milieu ?
+- [x] **82.** **Nerf :** le trait reste au milieu de l'os, même s'il croise le canal du nerf. C'est connu et sans gravité dans cette simulation (décision du chirurgien, 2026-12-29) : le panneau n'avertit plus.
 - [ ] **83.** Près d'une dent, le trait s'écarte vers la joue pour garder la distance réglée (2 mm), en laissant au moins 1 mm d'os. Il est alors moins au milieu.
 - [ ] **84.** Le trait se forme sous la souris avant le clic, pour le Le Fort et la BSSO. Pour le Le Fort, c'est une ligne tant que les deux stops postérieurs ne sont pas placés.
 - [ ] **85.** Guide : tout ce qu'on ajoute (manchon, pin, renfort, texte) s'arrête à 0,15 mm de l'os, soit le jeu de 0,10 mm plus 0,05 mm. L'intrados ne change pas ; les trous restent ouverts.

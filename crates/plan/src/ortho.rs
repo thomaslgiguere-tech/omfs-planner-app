@@ -117,8 +117,6 @@ pub struct Sheet {
     pub stopped: Stopped,
     /// mm from the whole path to the nearest lower tooth, seen from above.
     pub teeth_gap: Option<f64>,
-    /// mm from the split to the nerve canal, when it runs in the middle of the bone.
-    pub nerve_gap: Option<f64>,
     /// BSSO: which orange points are exits on the lower border.
     pub lower: Vec<bool>,
     /// BSSO in the middle of the bone: its entry and exit lines.
@@ -126,7 +124,7 @@ pub struct Sheet {
 }
 
 pub fn sheet(case: &Case, c: &Cut) -> Option<Sheet> { if c.kind.split() { split_sheet(case, c, true) } else { lefort_sheet(case, c) } }
-/// The same surface, without the distances to the teeth and the nerve: for the mouse.
+/// The same surface, without the distance to the teeth: for the mouse.
 pub fn sheet_only(case: &Case, c: &Cut) -> Option<Sheet> { if c.kind.split() { split_sheet(case, c, false) } else { lefort_sheet(case, c) } }
 
 fn lefort_sheet(case: &Case, c: &Cut) -> Option<Sheet> {
@@ -154,7 +152,7 @@ fn lefort_sheet(case: &Case, c: &Cut) -> Option<Sheet> {
         across * *u + back * v + normal * (sum / weight)
     }).collect()).collect();
     rows.push(rows[rows_n - 1].iter().map(|p| *p - normal * params::ORTHO_PTM_DROP).collect());
-    Some(Sheet { rows, depth: 0.0, stopped: Stopped::Default, teeth_gap: None, nerve_gap: None, lower: vec![], lines: vec![] })
+    Some(Sheet { rows, depth: 0.0, stopped: Stopped::Default, teeth_gap: None, lower: vec![], lines: vec![] })
 }
 
 /// Vertices of an object where the bone is cut: before any planned movement, on (down, into, along) axes from `o`.
@@ -341,14 +339,13 @@ fn split_sheet(case: &Case, c: &Cut, measure: bool) -> Option<Sheet> {
         let (first, last) = (past(&rows[0], false), past(&rows[r - 1], true));
         rows.insert(0, first);
         rows.push(last);
-        let mut s = Sheet { rows, depth, stopped, teeth_gap: None, nerve_gap: None, lower, lines };
+        let mut s = Sheet { rows, depth, stopped, teeth_gap: None, lower, lines };
         if measure {
             let mesh = surface(&s);
             mesh.bvh();
             let nearest = |o: &Object| { let p = movement::preop(case, o); o.mesh.verts.par_iter().filter_map(|v| mesh.nearest_within(p.transform_point3(v.as_dvec3()).as_vec3(), 10.0).map(|n| n.distance as f64)).reduce(|| f64::MAX, f64::min) };
             let least = |l: &mut dyn Iterator<Item = &Object>| Some(l.map(nearest).fold(f64::MAX, f64::min)).filter(|d| *d < f64::MAX);
             s.teeth_gap = least(&mut case.of_role(Role::Teeth).filter(|o| !is_upper(&o.name)));
-            s.nerve_gap = least(&mut case.of_role(Role::Nerve));
         }
         return Some(s);
     }
@@ -372,7 +369,7 @@ fn split_sheet(case: &Case, c: &Cut, measure: bool) -> Option<Sheet> {
     }).fold(f64::MAX, f64::min) };
     let full = whole(&path);
     let rows = [0, 1].map(|low| path.iter().enumerate().map(|(k, p)| { let (a, b) = full[k]; *p + down * if low == 0 { (a - m).min(-m) } else { (b + m).max(height + m) } }).collect()).to_vec();
-    Some(Sheet { rows, depth, stopped, teeth_gap: (measure && !outline.is_empty()).then_some(gap), nerve_gap: None, lower, lines: vec![] })
+    Some(Sheet { rows, depth, stopped, teeth_gap: (measure && !outline.is_empty()).then_some(gap), lower, lines: vec![] })
 }
 
 /// The cutting surface as a mesh, to be drawn.

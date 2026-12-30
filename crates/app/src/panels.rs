@@ -650,7 +650,6 @@ fn one_cut(app: &mut App, ui: &mut Panel, k: Kind) {
             let (ok, t) = match s.stopped { Stopped::Teeth => (true, format!("Arrêt en dehors des dents : {d:.1} mm de profondeur")), Stopped::Nerve => (true, format!("Arrêt au nerf : {d:.1} mm de profondeur")), Stopped::TooClose => (false, format!("Dents trop près de la corticale : {d:.1} mm au minimum")), Stopped::Default => (false, format!("Ni dents ni nerf trouvés : {d:.1} mm par défaut")) };
             mark(ui, ok, t);
             if let Some(g) = s.teeth_gap { mark(ui, g >= app.case().ortho.teeth_distance / 2.0, format!("Dent la plus proche du trait : {g:.1} mm")); }
-            if let Some(g) = s.nerve_gap { if g < 0.3 { mark(ui, false, "Le trait touche ou croise le canal du nerf"); } else { help(ui, format!("Canal du nerf à {g:.1} mm du trait")); } }
         }
     } else {
         help(ui, format!("{} points. Glissez-les pour les corriger", c.points.len()));
