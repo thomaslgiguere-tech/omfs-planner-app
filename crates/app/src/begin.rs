@@ -5,10 +5,12 @@ use crate::tools::Tool;
 use crate::widgets::*;
 use eframe::egui::{self, Ui as Panel};
 use kernel::glam::DVec3;
-use plan::case::{Id, Role};
-use plan::seg;
+use plan::case::{Id, Role, Shape};
+use plan::{fit, seg};
 use services::ai::{self, End, Run, Work};
 use std::path::{Path, PathBuf};
+
+enum Sent { Voxels(seg::Seg), Bone(Id, Shape) }
 
 pub struct Ui {
     /// The CBCT as files: the programs read it themselves.
@@ -28,8 +30,8 @@ pub struct Ui {
     after: bool,
     /// A segmentation was open at the last frame.
     was: bool,
-    /// The voxels a mandible is being computed for.
-    sent: Option<seg::Seg>,
+    /// What a mandible is being computed for.
+    sent: Option<Sent>,
 }
 impl Default for Ui { fn default() -> Self { Self { cbct: None, precise: true, marks: true, skin: true, queue: vec![], run: None, failed: None, target: Some(seg::MANDIBLE), own: false, remake: false, after: false, was: false, sent: None } } }
 
@@ -73,13 +75,13 @@ pub fn before_frame(app: &mut App) {
 fn launch(app: &mut App, w: Work, cbct: &Path) {
     let voxels = if let Work::Mandible(_) = w {
         let s = app.case().seg.clone();
-        app.ui.more.begin.sent = s.clone();
+        app.ui.more.begin.sent = s.clone().map(Sent::Voxels);
         let Some(s) = s else { return };
-        Some(Box::new(move || seg::write(&s)) as ai::Voxels)
+        Some(Box::new(move || Ok((seg::write(&s)?, None))) as ai::Voxels)
     } else { None };
     let precise = app.ui.more.begin.precise;
     app.ui.more.begin.failed = None;
-    match ai::start(w, cbct, precise, voxels) { Ok(r) => app.ui.more.begin.run = Some(r), Err(e) => app.warn(e) }
+    match ai::start(w, Some(cbct), precise, voxels) { Ok(r) => app.ui.more.begin.run = Some(r), Err(e) => app.warn(e) }
 }
 /// Now, or after what is running.
 fn ask(app: &mut App, w: Work) {
@@ -105,20 +107,28 @@ pub fn open(app: &mut App, file: PathBuf) {
 }
 
 fn take_mandible(app: &mut App, file: &Path, said: &str) {
-    let Some(sent) = app.ui.more.begin.sent.take() else { return };
+    let j = plan::json::Json::parse(said.trim()).unwrap_or(plan::json::Json::Null);
+    let n = |k: &str| j.get(k).num().unwrap_or(0.0);
+    let hu = n("seuil");
+    let sent = match app.ui.more.begin.sent.take() {
+        Some(Sent::Voxels(s)) => s,
+        Some(Sent::Bone(id, from)) => return match std::fs::read(file).map_err(|e| e.to_string()).and_then(|b| seg::read(&b)) {
+            Ok(o) => app.run("Ajuster la mandibule au CBCT", Box::new(move |c, p| fit::take(c, (id, from), &o, hu, p).map(comma))),
+            Err(e) => app.warn(e),
+        },
+        None => return,
+    };
     let Some(now) = app.case().seg.as_ref() else { return };
     // A piece was corrected meanwhile: from the new voxels.
     if !now.same_voxels(&sent) { return ask(app, Work::Mandible(None)); }
     let other = std::fs::read(file).map_err(|e| e.to_string()).and_then(|b| seg::read(&b));
-    let j = plan::json::Json::parse(said.trim()).unwrap_or(plan::json::Json::Null);
-    let n = |k: &str| j.get(k).num().unwrap_or(0.0);
     let text = comma(format!("Mandible : de {:.1} à {:.1} cm³ (ajouté {:.1}, retiré {:.1}, dont {:.1} repris au maxillaire)", n("volume_ia"), n("volume"), n("ajoute"), n("retire"), n("repris_au_maxillaire"))).replace("Mandible", "Mandibule");
-    let hu = n("seuil");
     match other { Ok(o) => app.run("Ajuster la mandibule au CBCT", Box::new(move |c, _| seg::take_mandible(c, &o, hu, text))), Err(e) => app.warn(e) }
 }
 
 /// In « Nouveau cas », under the choice of files.
-pub fn new_case(app: &mut App, ui: &mut Panel) {
+pub fn new_case(app: &mut App, ui: &mut Panel) { segmentation(app, ui); hounsfield(app, ui); }
+fn segmentation(app: &mut App, ui: &mut Panel) {
     let cbct = app.ui.more.begin.cbct.clone();
     if cbct.is_none() && app.case().scan.is_none() { return; }
     let title = "Segmentation par l'IA";
@@ -141,7 +151,8 @@ pub fn new_case(app: &mut App, ui: &mut Panel) {
         let surfaces: Vec<PathBuf> = [&skin, &air].into_iter().flatten().cloned().collect();
         if !surfaces.is_empty() { ui.horizontal(|ui| { sign(ui, Some(true)); ui.label("Peau et voies aériennes"); if ui.add_enabled(free, plan_button("Importer")).clicked() { app.run("Importer", services::import::everything(surfaces)); } }); }
 
-        if let Some(r) = &app.ui.more.begin.run {
+        // The mandible has its own box, just below.
+        if let Some(r) = app.ui.more.begin.run.as_ref().filter(|r| !matches!(r.work, Work::Mandible(_))) {
             let mut t = format!("{} · {}", r.work.label(), time(r.started.elapsed().as_secs_f64()));
             if let Some(l) = r.left { t += &format!(" · reste environ {}", time(l)); }
             let said = r.said().to_string();
@@ -153,7 +164,8 @@ pub fn new_case(app: &mut App, ui: &mut Panel) {
             if ui.button("Arrêter").clicked() { app.ui.more.begin.queue.clear(); app.ui.more.begin.run = None; app.say("Calcul arrêté"); }
             return;
         }
-        if let Some(e) = &app.ui.more.begin.failed { bad(ui, e.clone()); }
+        let own = Work::Mandible(None).label();
+        if let Some(e) = app.ui.more.begin.failed.as_ref().filter(|e| !e.starts_with(own)) { bad(ui, e.clone()); }
         let mut todo = vec![];
         if map.is_none() {
             match ai::problem(Work::Segmentation) {
@@ -171,6 +183,50 @@ pub fn new_case(app: &mut App, ui: &mut Panel) {
         }
         if !todo.is_empty() && big(ui, "Démarrer").on_hover_text("En arrière-plan : on peut continuer à travailler. Rien ne quitte l'ordinateur ; les résultats sont écrits à côté du CBCT").clicked() { for w in todo { ask(app, w); } }
         gray(app, ui);
+fn launch_fit(app: &mut App, hu: Option<f64>) {
+    let Some((id, from)) = fit::start(app.case()) else { return };
+    let case = app.case().clone();
+    app.ui.more.begin.failed = None;
+    match ai::start(Work::Mandible(hu), None, true, Some(Box::new(move || fit::given(&case).map(|g| (g.maps, Some(g.gray)))))) {
+        Ok(r) => { app.ui.more.begin.sent = Some(Sent::Bone(id, from)); app.ui.more.begin.run = Some(r); }
+        Err(e) => app.warn(e),
+    }
+}
+
+/// The mandible of the plan, even from a file: its surface taken from the CBCT, away from the teeth.
+fn hounsfield(app: &mut App, ui: &mut Panel) {
+    if app.case().seg.is_some() || fit::problem(app.case()).is_some() { return; }
+    let name = fit::bone(app.case()).map_or(String::new(), |o| o.name.clone());
+    boxed(ui, "Mandibule par unités Hounsfield", |ui| {
+        if let Some(r) = &app.ui.more.begin.run {
+            let mine = matches!(r.work, Work::Mandible(_));
+            if mine { ui.add(egui::ProgressBar::new((r.started.elapsed().as_secs_f32() / 100.0).min(0.95)).desired_height(6.0).animate(true)); }
+            ui.label(if mine { format!("Calcul en cours (1 à 2 min) · {}", time(r.started.elapsed().as_secs_f64())) } else { format!("Après : {}", r.work.label()) });
+            if mine { help(ui, "On peut continuer à travailler, sans modifier la mandibule."); if ui.button("Arrêter").clicked() { app.ui.more.begin.run = None; app.say("Calcul arrêté"); } }
+            return;
+        }
+        if let Some(e) = ai::problem(Work::Mandible(None)) { return bad(ui, e); }
+        let done = fit::current(app.case()).cloned();
+        match &done {
+            Some(f) => good(ui, comma(f.said.clone())),
+            None => help(ui, format!("Loin des dents (corps, branche montante, condyles), le bord de « {name} » est repris du CBCT. Près des dents, il reste comme il est. Dents et canal ne changent pas.")),
+        }
+        if !fit::has_teeth(app.case()) { bad(ui, "Pas de dents séparées : les couronnes ne sont pas protégées"); }
+        if done.is_some() { app.number(ui, "Seuil", unit(-1000.0, 3000.0, " HU"), |c| c.fit.as_ref().map_or(0.0, |f| f.hu), |c, v| if let Some(f) = &mut c.fit { f.hu = v; }); help(ui, "Plus bas : l'os s'épaissit. Plus haut : il s'amincit."); }
+        let hu = done.as_ref().map(|f| f.hu);
+        let free = app.job.is_none();
+        ui.add_enabled_ui(free, |ui| {
+            if done.is_none() { if big(ui, "Ajuster la mandibule au CBCT").clicked() { launch_fit(app, None); } }
+            else { ui.horizontal(|ui| {
+                if ui.button("Recalculer").on_hover_text("Avec ce seuil, à partir de la mandibule d'avant").clicked() { launch_fit(app, hu); }
+                if ui.button("Mandibule d'avant").on_hover_text("Revenir à celle d'avant l'ajustement").clicked() { app.run("Mandibule d'avant", Box::new(fit::back)); }
+            }); }
+        });
+        if let Some(f) = &done && f.guides.iter().any(|g| app.case().get(*g).is_some()) { bad(ui, "Un guide a été fait sur l'ancienne mandibule : refaites-le"); }
+        if let Some(e) = app.ui.more.begin.failed.as_ref().filter(|e| e.starts_with(Work::Mandible(None).label())) { bad(ui, e.clone()); }
+    });
+}
+
     });
 }
 

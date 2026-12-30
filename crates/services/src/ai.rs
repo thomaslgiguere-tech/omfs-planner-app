@@ -50,16 +50,20 @@ pub fn found(cbct: &Path, suffix: &str) -> Option<PathBuf> { cbct.ancestors().ta
 pub struct Run { pub work: Work, child: Option<Child>, coming: Receiver<Result<Child, String>>, log: PathBuf, pub started: Instant, result: PathBuf, folder: Option<PathBuf>, said: String, pub fraction: Option<f32>, pub left: Option<f64> }
 pub enum End { Ready(PathBuf, String), Failed(String) }
 
-/// Made and written away from the window: they weigh a gigabyte.
-pub type Voxels = Box<dyn FnOnce() -> Result<Vec<u8>, String> + Send>;
+/// Made and written away from the window: they weigh a gigabyte. The maps, and the image they are drawn on unless it is
+/// a file of its own.
+pub type Voxels = Box<dyn FnOnce() -> Result<(Vec<u8>, Option<Vec<u8>>), String> + Send>;
 
-pub fn start(w: Work, cbct: &Path, precise: bool, voxels: Option<Voxels>) -> Result<Run, String> {
+/// `cbct`: none for a mandible whose image comes with its voxels.
+pub fn start(w: Work, cbct: Option<&Path>, precise: bool, voxels: Option<Voxels>) -> Result<Run, String> {
     if let Some(e) = problem(w) { return Err(e); }
     let f = folder().unwrap();
     // Files of its own, erased at the end.
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let own = std::env::temp_dir().join(format!("omfs-ia-{}-{}", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(&own).map_err(|e| e.to_string())?;
+    let image = own.join("cbct.nrrd");
+    let cbct = cbct.unwrap_or(&image);
     let log = own.join("journal.txt");
     let result = if let Work::Mandible(_) = w { own.join("mandibule.nrrd") } else { beside(cbct, w.suffix()) };
     let out = result.parent().unwrap_or(Path::new("."));
@@ -79,7 +83,7 @@ pub fn start(w: Work, cbct: &Path, precise: bool, voxels: Option<Voxels>) -> Res
     let (tx, coming) = channel();
     let given = own.join("ia.nrrd");
     std::thread::spawn(move || {
-        let ready = voxels.map_or(Ok(()), |v| v().and_then(|b| std::fs::write(given, b).map_err(|e| e.to_string())));
+        let ready = voxels.map_or(Ok(()), |v| v().and_then(|(maps, gray)| std::fs::write(given, maps).and_then(|_| gray.map_or(Ok(()), |g| std::fs::write(image, g))).map_err(|e| e.to_string())));
         // Stopped meanwhile: nobody listens any more, the program is not left alone.
         if let Err(mut e) = tx.send(ready.and_then(|_| c.spawn().map_err(|e| e.to_string()))) { if let Ok(c) = &mut e.0 { let _ = c.kill(); let _ = c.wait(); } }
     });

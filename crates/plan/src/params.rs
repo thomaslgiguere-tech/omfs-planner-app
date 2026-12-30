@@ -437,6 +437,10 @@ pub const CASE_LANDMARKS_FAR: f64 = 15.0;
 pub const VOL_HU_SMOOTH: usize = 17;
 /// voxels: a click this close to a piece picks it
 pub const VOL_PICK_RADIUS: usize = 4;
+/// mm kept around the mandible for that program (it looks 20 mm around it)
+pub const VOL_FUSION_MARGIN: f64 = 25.0;
+/// cm3 taken back from the skull before the skull's own surface is cut
+pub const VOL_FUSION_TAKEN: f64 = 0.05;
 /// s without touching a setting before the surface is recomputed
 pub const VOL_UPDATE_DELAY: f64 = 0.3;
 /// s, the mandible redrawn from the CBCT (30-70 s on the M5 Pro)

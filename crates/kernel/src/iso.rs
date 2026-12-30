@@ -142,10 +142,54 @@ impl Map {
             b
         }).collect();
         let Some(b) = spans.into_iter().flatten().reduce(|a, b| std::array::from_fn(|q| if q < 3 { a[q].min(b[q]) } else { a[q].max(b[q]) })) else { return Map::empty() };
+        // One more voxel around, where the image has it: a surface that ends on the box stays where its values say.
+        let b: [usize; 6] = std::array::from_fn(|q| if q < 3 { b[q].saturating_sub(1) } else { (b[q] + 1).min(whole[q - 3] - 1) });
         let (low, size) = ([b[0], b[1], b[2]], [b[3] - b[0] + 1, b[4] - b[1] + 1, b[5] - b[2] + 1]);
         let data = (0..size[2]).into_par_iter().flat_map_iter(|k| { let value = &value; (0..size[1]).flat_map(move |j| (0..size[0]).map(move |i| value(i + low[0] + whole[0] * (j + low[1] + whole[1] * (k + low[2])))) ) }).collect();
         Map { low, size, data }
     }
+    /// A surface back on a grid: 255 inside, 0 outside, and next to it the distance to it, so that `surface` at half finds
+    /// it again. A row that meets a hole of the surface is outvoted by the rows of the two other axes.
+    pub fn within(m: &Mesh, size: [usize; 3], dirs: DMat3, origin: DVec3) -> Map {
+        if m.is_empty() { return Map::empty(); }
+        let at = |p: [f64; 3]| (origin + dirs * DVec3::from(p)).as_vec3();
+        let [w, h, _] = size;
+        // Never exactly on the grid: surfaces made from such a grid have their corners there.
+        const ASIDE: [f64; 2] = [0.0137, 0.0071];
+        let votes: Vec<std::sync::atomic::AtomicU8> = (0..size.iter().product::<usize>()).into_par_iter().map(|_| 0.into()).collect();
+        for a in 0..3 {
+            let (u, v) = ((a + 1) % 3, (a + 2) % 3);
+            let step = dirs.col(a).length();
+            let along = (dirs.col(a) / step).as_vec3();
+            (0..size[u] * size[v]).into_par_iter().for_each(|r| {
+                let (i, j) = (r % size[u], r / size[u]);
+                let mut p = [0.0; 3];
+                (p[a], p[u], p[v]) = (-1.0, i as f64 + ASIDE[0], j as f64 + ASIDE[1]);
+                // Same place, same crossing: two triangles share that edge.
+                let hits: Vec<f64> = m.crossings(at(p), along).into_iter().map(|x| x.0 as f64 / step - 1.0).collect();
+                for pair in hits.chunks_exact(2) {
+                    for q in pair[0].ceil().max(0.0) as usize..((pair[1].floor() + 1.0).max(0.0) as usize).min(size[a]) {
+                        let mut c = [0; 3];
+                        (c[a], c[u], c[v]) = (q, i, j);
+                        votes[c[0] + w * (c[1] + h * c[2])].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+        let inside: Vec<bool> = votes.into_par_iter().map(|v| v.into_inner() >= 2).collect();
+        let reach = (0..3).map(|a| dirs.col(a).length()).fold(0.0, f64::max) as f32;
+        let (inside, m) = (&inside, &m);
+        let whole: Vec<u8> = (0..inside.len()).into_par_iter().map(|c| {
+            let p = [c % w, c / w % h, c / w / h];
+            let steps = [1, w, w * h];
+            let edge = (0..3).any(|a| p[a] > 0 && inside[c - steps[a]] != inside[c] || p[a] + 1 < size[a] && inside[c + steps[a]] != inside[c]);
+            if !edge { return if inside[c] { 255 } else { 0 }; }
+            let d = m.nearest_within(at(p.map(|x| x as f64)), 2.0 * reach).map_or(1.0, |n| (n.distance / reach).min(1.0));
+            if inside[c] { 128 + (127.0 * d).round() as u8 } else { 127 - (127.0 * d).round() as u8 }
+        }).collect();
+        Map::of(size, |c| whole[c])
+    }
+
     pub fn get(&self, p: [usize; 3]) -> u8 { if (0..3).all(|a| p[a] >= self.low[a] && p[a] < self.low[a] + self.size[a]) { self.data[self.index(p)] } else { 0 } }
     fn index(&self, p: [usize; 3]) -> usize { p[0] - self.low[0] + self.size[0] * (p[1] - self.low[1] + self.size[1] * (p[2] - self.low[2])) }
     pub fn surface(&self, level: f32, dirs: DMat3, origin: DVec3) -> Mesh {

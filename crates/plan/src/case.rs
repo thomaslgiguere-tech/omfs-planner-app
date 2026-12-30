@@ -144,6 +144,8 @@ record! {
         pub scan: Option<Scan> = None,
         /// A segmentation being checked. Never in the file.
         pub seg: Option<crate::seg::Seg> = None,
+        /// The mandible redrawn from the CBCT, and what it was before.
+        pub fit: Option<crate::fit::Fit> = None,
         pub landmarks: BTreeMap<String, Landmark> = BTreeMap::new(),
         /// Axes of the clinical frame: columns left, posterior, up; origin at nasion.
         pub frame: Option<DAffine3> = None,
@@ -201,6 +203,7 @@ impl Case {
         crate::movement::release(self, id);
         crate::occlusion::forget(self, id);
         crate::guide::forget(self, id);
+        crate::fit::forget(self, id);
         self.objects.retain(|o| o.id != id);
         self.registrations.retain(|r| r.scan != id);
         self.fused.retain(|f| f.teeth != id);

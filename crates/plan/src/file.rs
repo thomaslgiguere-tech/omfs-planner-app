@@ -136,7 +136,7 @@ fn bytes(case: &Case, undo: &[Step], redo: &[Step], smaller: bool, p: &Progress)
     for case in std::iter::once(case).chain(undo.iter().chain(redo).map(|s| &s.1)) {
         for o in &case.objects { if done.insert(o.mesh.0.uid) { files.push((format!("surfaces/{}.bin", o.mesh.0.uid), pack_mesh(&o.mesh))); } }
         let parts = case.objects.iter().filter_map(|o| o.part.as_ref()).flat_map(|p| std::iter::once(&p.base).chain(p.steps.iter().map(|s| &s.mesh)));
-        for m in case.occlusion.shapes().into_iter().chain(parts).chain(case.splint.shapes()).chain(case.guide.shapes()).chain(case.fused.iter().map(|f| &f.original)) { if done.insert(m.0.uid) { files.push((format!("surfaces/{}.bin", m.0.uid), pack_mesh(m))); } }
+        for m in case.occlusion.shapes().into_iter().chain(parts).chain(case.splint.shapes()).chain(case.guide.shapes()).chain(case.fused.iter().map(|f| &f.original)).chain(case.fit.iter().flat_map(|f| f.shapes())) { if done.insert(m.0.uid) { files.push((format!("surfaces/{}.bin", m.0.uid), pack_mesh(m))); } }
     }
     if let Some(s) = &case.scan { files.push(("radiographies.bin".into(), pack_scan(s))); }
     p.say("Écriture");

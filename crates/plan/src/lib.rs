@@ -5,6 +5,7 @@ pub mod ceph;
 pub mod commands;
 pub mod condyle;
 pub mod file;
+pub mod fit;
 pub mod frame;
 pub mod fusion;
 pub mod genio;

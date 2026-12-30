@@ -1,5 +1,5 @@
 //! Gray CBCT volume in patient coordinates (LPS mm), kept as read. Same conventions as the add-on's slice_core.py.
-use glam::{Mat3, Vec3};
+use glam::{DMat3, DVec3, Mat3, Vec3};
 use std::io::Read;
 
 pub struct Volume {
@@ -141,6 +141,25 @@ pub fn open_nrrd(raw: &[u8]) -> Result<Nrrd, String> {
     if body.len() < n { return Err("NRRD tronqué".into()); }
     body.truncate(n);
     Ok(Nrrd { maps, size, dirs, origin, kind: kind.into(), body })
+}
+
+/// Head of a raw NRRD: `kind` "int16", or "uint8" with several maps, which vary fastest.
+pub fn nrrd_head(maps: Option<usize>, size: [usize; 3], dirs: DMat3, origin: DVec3) -> Vec<u8> {
+    let v = |v: DVec3| format!("({},{},{})", v.x, v.y, v.z);
+    let (kind, dims, first, none, list) = match maps { Some(n) => ("uint8", 4, format!("{n} "), "none ", "list "), None => ("int16", 3, String::new(), "", "") };
+    let endian = if maps.is_none() { "endian: little\n" } else { "" };
+    format!("NRRD0005\ntype: {kind}\ndimension: {dims}\nspace: left-posterior-superior\nsizes: {first}{} {} {}\nspace directions: {none}{} {} {}\nkinds: {list}domain domain domain\n{endian}encoding: raw\nspace origin: {}\n\n", size[0], size[1], size[2], v(dirs.x_axis), v(dirs.y_axis), v(dirs.z_axis), v(origin)).into_bytes()
+}
+
+/// A box of the image as a file.
+pub fn write_nrrd(v: &Volume, low: [usize; 3], size: [usize; 3]) -> Vec<u8> {
+    let dirs = v.dirs.as_dmat3();
+    let mut out = nrrd_head(None, size, dirs, v.origin.as_dvec3() + dirs * DVec3::new(low[0] as f64, low[1] as f64, low[2] as f64));
+    for k in 0..size[2] { for j in 0..size[1] {
+        let from = low[0] + v.size[0] * (low[1] + j + v.size[1] * (low[2] + k));
+        out.extend(v.data[from..from + size[0]].iter().flat_map(|x| x.to_le_bytes()));
+    } }
+    out
 }
 
 pub fn read_nrrd(raw: &[u8]) -> Result<Volume, String> {

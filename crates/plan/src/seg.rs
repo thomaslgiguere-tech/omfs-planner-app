@@ -66,7 +66,11 @@ impl Seg {
     /// More pieces than such a bone has.
     pub fn doubtful(&self, k: usize) -> bool { !self.gray() && STRUCTURES[k].3.is_some_and(|n| self.pieces[k].volumes.len() > n) }
 
-    fn surface(&self, k: usize, p: &Piece) -> (Mesh, Vec<f64>) {
+    /// Structures drawn on a grid, in the order of `STRUCTURES`.
+    pub(crate) fn of_maps(maps: Vec<Map>, whole: [usize; 3], dirs: DMat3, origin: DVec3) -> Seg { Seg { voxels: Voxels::Maps { maps: maps.into_iter().map(Arc::new).collect(), whole, dirs, origin, labels: false }, pieces: vec![], mandible: None, ai: None } }
+    pub(crate) fn map(&self, k: usize) -> Option<(&Map, [usize; 3], DMat3, DVec3)> { match &self.voxels { Voxels::Maps { maps, whole, dirs, origin, .. } => Some((&maps[k], *whole, *dirs, *origin)), _ => None } }
+
+    pub(crate) fn surface(&self, k: usize, p: &Piece) -> (Mesh, Vec<f64>) {
         let raw = match &self.voxels {
             Voxels::Maps { maps, dirs, origin, .. } => maps[k].surface((p.level * 2.55) as f32, *dirs, *origin),
             Voxels::Gray(s) => iso::surface(s.size, |i, j, k| s.data[i + s.size[0] * (j + s.size[1] * k)] as f32, p.level as f32, s.dirs.as_dmat3(), s.origin.as_dvec3()),
@@ -160,8 +164,7 @@ pub fn give(case: &mut Case, object: Id, at: DVec3, to: Option<usize>) -> Result
 /// The maps as a file, for the program that draws the mandible again from the CBCT.
 pub fn write(seg: &Seg) -> Result<Vec<u8>, String> {
     let Voxels::Maps { maps, whole, dirs, origin, labels: false } = &seg.voxels else { return Err("Il faut le fichier de probabilités, pas les étiquettes".into()) };
-    let v = |v: DVec3| format!("({},{},{})", v.x, v.y, v.z);
-    let mut out = format!("NRRD0005\ntype: uint8\ndimension: 4\nspace: left-posterior-superior\nsizes: 5 {} {} {}\nspace directions: none {} {} {}\nkinds: list domain domain domain\nencoding: raw\nspace origin: {}\n\n", whole[0], whole[1], whole[2], v(dirs.x_axis), v(dirs.y_axis), v(dirs.z_axis), v(*origin)).into_bytes();
+    let mut out = kernel::volume::nrrd_head(Some(5), *whole, *dirs, *origin);
     // Computed again with another threshold, it starts from the AI's mandible.
     let maps: Vec<&Map> = maps.iter().enumerate().map(|(k, m)| match &seg.ai { Some(a) if k < 2 => &*a[k], _ => &**m }).collect();
     let maps = &maps;
