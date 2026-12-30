@@ -30,10 +30,13 @@ pub struct Ui {
     pub safety: Option<(u64, Vec<(String, Option<f64>, f64)>)>,
     pub more: crate::more::Ui,
     pub scroll_to: Option<Section>,
+    /// The window of the movements over the view.
+    pub table: crate::table::Place,
+    pub over_table: bool,
 }
 impl Default for Ui {
     fn default() -> Self {
-        Self { ask_open: None, names: false, planes: true, planes_always: false, measures_always: false, section: Default::default(), pair: [None; 2], map_pair: [None; 2], map: None, bands: analysis::DEFAULTS, closest: true, rename: None, safety: None, more: Default::default(), scroll_to: None }
+        Self { ask_open: None, names: false, planes: true, planes_always: false, measures_always: false, section: Default::default(), pair: [None; 2], map_pair: [None; 2], map: None, bands: analysis::DEFAULTS, closest: true, rename: None, safety: None, more: Default::default(), scroll_to: None, table: crate::table::Place::kept(), over_table: false }
     }
 }
 
@@ -179,7 +182,8 @@ fn bottom(app: &mut App, ui: &mut Panel) {
         let p: egui::Pos2 = app.pointer.to_array().into();
         let slice = app.panes[..3].iter().any(|q| q.rect.is_some_and(|r| r.contains(p)));
         let twice = if app.full.pane.is_some() { "Double-clic : revenir aux quatre vues   ·   " } else if app.show.slices && app.case().scan.is_some() && !app.ui.more.print.open { "Double-clic : agrandir   ·   " } else { "" };
-        let t = if app.grab.is_some() { "X Y Z : axe   ·   chiffres : valeur exacte   ·   Shift : précis   ·   Ctrl : par crans   ·   clic ou Entrée : accepter   ·   Échap : annuler" }
+        let t = if app.ui.over_table { "Glisser : déplacer la fenêtre   ·   glisser un coin : changer sa taille   ·   double-clic : la remettre à sa place" }
+            else if app.grab.is_some() { "X Y Z : axe   ·   chiffres : valeur exacte   ·   Shift : précis   ·   Ctrl : par crans   ·   clic ou Entrée : accepter   ·   Échap : annuler" }
             else if app.brush == Some(kernel::sculpt::Brush::Mask) && !slice && app.ui.more.shop.pick != crate::workshop::Pick::Brush { if app.ui.more.shop.pick == crate::workshop::Pick::Lasso { "Glisser : entourer la zone   ·   Ctrl : enlever   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : terminer" } else { "Cliquer : prendre la face jusqu'à ses arêtes vives   ·   Ctrl : enlever   ·   glisser ou deux doigts : tourner   ·   Échap : terminer" } }
             else if app.session.as_ref().is_some_and(|s| s.paint.is_some()) && !slice { "Glisser : peindre   ·   Ctrl : effacer   ·   F : taille   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : terminer" }
             else if app.brush.is_some() && !slice { "Glisser : sculpter   ·   Shift : lisser   ·   Ctrl : inverser   ·   F : taille   ·   Shift + F : force   ·   W : maillage   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : ranger le pinceau" }
@@ -204,24 +208,26 @@ fn floating(app: &mut App, ctx: &egui::Context) {
     // Only while a movement is being set: a locked one leaves the view clear.
     let moving = |p: &[Preset]| p.iter().filter_map(|p| movement::segment(app.case(), *p)).any(|o| o.visible && o.movement.as_ref().is_some_and(|m| !m.locked));
     let on = app.show.table && app.panes[3].rect.is_some() && match app.active { Section::Lefort | Section::Ceph => moving(&[Preset::Lefort, Preset::Bsso]), Section::Condyle => moving(&[Preset::ProxR, Preset::ProxL, Preset::Bsso]), Section::GenioMove => moving(&[Preset::Genio]), _ => false };
+    app.ui.over_table = false;
     if !on || app.case().frame.is_none() { return; }
     let jaws = app.active != Section::GenioMove;
     let mut close = false;
-    egui::Area::new(egui::Id::unique("tableau")).fixed_pos(view.right_bottom() - vec2(14.0, 14.0)).pivot(Align2::RIGHT_BOTTOM).show(ctx, |ui| {
-        egui::Frame::NONE.fill(Color32::from_rgb(18, 20, 26)).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
-            if jaws { ceph_table(app.case(), ui, "flottant"); ui.add_space(6.0); }
-            let presets: &[Preset] = match app.active { Section::GenioMove => &[Preset::Genio], Section::Condyle => &[Preset::Bsso, Preset::ProxR, Preset::ProxL], _ => &[Preset::Lefort, Preset::Bsso] };
-            moved_table(app.case(), ui, presets);
-            ui.horizontal(|ui| { if ui.small_button("Cacher").on_hover_text("Il revient par « Tableau dans la vue »").clicked() { close = true; } });
-        });
+    let presets: &[Preset] = match app.active { Section::GenioMove => &[Preset::Genio], Section::Condyle => &[Preset::Bsso, Preset::ProxR, Preset::ProxL], _ => &[Preset::Lefort, Preset::Bsso] };
+    let mut place = app.ui.table;
+    let over = crate::table::show(ctx, view, &mut place, |ui, k| {
+        if jaws { ceph_table(app.case(), ui, "flottant", k); ui.add_space(6.0 * k); }
+        moved_table(app.case(), ui, presets, k);
+        if ui.small_button("Cacher").on_hover_text("Il revient par « Tableau dans la vue »").clicked() { close = true; }
     });
+    app.ui.table = place;
+    match over { Ok(o) => app.ui.over_table = o, Err(e) => app.warn(format!("Place de la fenêtre non gardée : {e}")) }
     if close { app.show.table = false; }
 }
 
-fn moved_table(case: &Case, ui: &mut Panel, presets: &[Preset]) {
+fn moved_table(case: &Case, ui: &mut Panel, presets: &[Preset], k: f32) {
     let Some(f) = case.frame else { return };
-    egui::Grid::new("deplaces").num_columns(5).spacing([14.0, 3.0]).striped(true).show(ui, |ui| {
-        for t in ["Déplacement", "Total", "G / D", "Ant / Post", "Haut / Bas"] { ui.label(RichText::new(t).color(DIM).size(12.0)); }
+    egui::Grid::new("deplaces").num_columns(5).spacing([14.0 * k, 3.0 * k]).striped(true).show(ui, |ui| {
+        for t in ["Déplacement", "Total", "G / D", "Ant / Post", "Haut / Bas"] { ui.label(RichText::new(t).color(DIM).size(12.0 * k)); }
         ui.end_row();
         for o in presets.iter().filter_map(|p| movement::segment(case, *p)) {
             for (name, a, b) in movement::tracked(case, o) {
@@ -235,9 +241,9 @@ fn moved_table(case: &Case, ui: &mut Panel, presets: &[Preset]) {
     });
 }
 
-fn ceph_table(case: &Case, ui: &mut Panel, id: &str) {
-    egui::Grid::new(("ceph", id)).num_columns(4).spacing([14.0, 3.0]).striped(true).show(ui, |ui| {
-        for t in ["Mesures", "Préop", "Planifié", "Écart"] { ui.label(RichText::new(t).color(DIM).size(12.0)); }
+fn ceph_table(case: &Case, ui: &mut Panel, id: &str, k: f32) {
+    egui::Grid::new(("ceph", id)).num_columns(4).spacing([14.0 * k, 3.0 * k]).striped(true).show(ui, |ui| {
+        for t in ["Mesures", "Préop", "Planifié", "Écart"] { ui.label(RichText::new(t).color(DIM).size(12.0 * k)); }
         ui.end_row();
         let w = |v: Option<f64>| v.map_or("—".into(), |v| comma(format!("{v:.1}°")));
         for r in ceph::angles(case) {
@@ -675,7 +681,7 @@ fn lefort(app: &mut App, ui: &mut Panel) {
     numbers(app, ui, id, true);
     pivots(app, ui, id);
     boxed(ui, "Déplacement des points (mm)", |ui| {
-        moved_table(app.case(), ui, &[Preset::Lefort]);
+        moved_table(app.case(), ui, &[Preset::Lefort], 1.0);
         let missing = ortho::missing_marks(app.case(), Preset::Lefort.tracked());
         if !missing.is_empty() { help(ui, format!("À placer : {}", missing.join(", "))); }
     });
@@ -784,7 +790,7 @@ fn ceph_panel(app: &mut App, ui: &mut Panel) {
     if app.case().frame.is_none() { return bad(ui, "Construisez d'abord le référentiel"); }
     if ui.checkbox(&mut app.show.table, "Tableau dans la vue, pendant les mouvements").changed() { app.redraw(); }
     boxed(ui, "Mesures (°), de profil", |ui| {
-        ceph_table(app.case(), ui, "panneau");
+        ceph_table(app.case(), ui, "panneau", 1.0);
         let m = ceph::missing(app.case());
         if !m.is_empty() { help(ui, format!("À placer : {}", m.join(", "))); }
         help(ui, "ANB < 0 : classe III. Plan occlusal / Frankfort, + : descend vers l'avant. Cant, + : gauche plus haut.");
