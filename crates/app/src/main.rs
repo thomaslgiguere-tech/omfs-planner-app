@@ -8,6 +8,7 @@ mod recover;
 mod refresh;
 mod snapshot;
 mod splints;
+mod studio;
 mod camera;
 mod decor;
 mod gpu;

@@ -65,6 +65,10 @@ impl Solid {
         Ok(Solid { m, patches: self.patches.iter().chain(&other.patches).copied().collect() })
     }
 
+    /// Slivers left along the seams of a union melted, the surface moved by no more than `tolerance`: rounded to the
+    /// file's precision, they would cross one another.
+    pub fn tidy(&self, tolerance: f64) -> Solid { Solid { m: self.m.simplify(tolerance), patches: self.patches.clone() } }
+
     /// Its separate pieces.
     pub fn pieces(&self) -> Vec<Solid> { self.m.decompose().into_iter().map(|m| Solid { m, patches: vec![] }).collect() }
 
@@ -99,7 +103,10 @@ pub fn sound(m: &Mesh, smallest: f64) -> Result<Solid, String> {
 
 /// What lies between two solids less than `gap` apart, going a little into both so that a union holds.
 pub fn between(a: &Mesh, b: &Mesh, gap: f64, cell: f64) -> Result<Option<Mesh>, String> {
-    let grow = DVec3::splat(gap + 2.0 * cell);
+    // The field goes on this far under both surfaces: stopping on them would leave the free edge in steps of the grid.
+    let under = 2.0 * cell;
+    let far = gap + under + cell;
+    let grow = DVec3::splat(far + cell);
     let (lo, hi) = (a.min.max(b.min).as_dvec3() - grow, a.max.min(b.max).as_dvec3() + grow);
     if lo.cmpge(hi).any() { return Ok(None); }
     a.bvh();
@@ -107,29 +114,66 @@ pub fn between(a: &Mesh, b: &Mesh, gap: f64, cell: f64) -> Result<Option<Mesh>, 
     // Whole blocks too far from one of them are not looked at.
     const BLOCK: f64 = 2.0;
     let size = ((hi - lo) / BLOCK).ceil().as_ivec3() + 1;
-    let reach = (gap + BLOCK * 3f64.sqrt() / 2.0 + cell) as f32;
+    let reach = (far + BLOCK * 3f64.sqrt() / 2.0) as f32;
     let near: Vec<bool> = { use rayon::prelude::*; (0..size.x * size.y * size.z).into_par_iter().map(|k| {
         let c = (lo + (glam::ivec3(k % size.x, k / size.x % size.y, k / size.x / size.y).as_dvec3() + 0.5) * BLOCK).as_vec3();
         // Deep inside one of them the surface is far, and it does not count as far from it.
         let close = |m: &Mesh| m.nearest_within(c, reach).is_some();
         close(a) && close(b)
     }).collect() };
-    let far = -(gap + cell);
+    let out = -far;
     let value = |x: f64, y: f64, z: f64| {
         let p = DVec3::new(x, y, z);
         let i = ((p - lo) / BLOCK).floor().as_ivec3();
-        if i.cmplt(glam::IVec3::ZERO).any() || i.cmpge(size).any() || !near[(i.x + size.x * (i.y + size.y * i.z)) as usize] { return far; }
+        if i.cmplt(glam::IVec3::ZERO).any() || i.cmpge(size).any() || !near[(i.x + size.x * (i.y + size.y * i.z)) as usize] { return out; }
         let p = p.as_vec3();
-        let way = |m: &Mesh| m.nearest_within(p, (gap + cell) as f32).map_or(gap + cell, |n| { let _ = n; m.signed_distance(p).max(0.0) as f64 });
+        let way = |m: &Mesh| match m.nearest_within(p, far as f32) { Some(_) => (m.signed_distance(p) as f64).max(-under), None => if m.signed_distance(p) < 0.0 { -under } else { far } };
         let d = way(a);
-        if d >= gap { return far.max(gap - d); }
-        (gap - d - way(b)).max(far)
+        if d >= gap + under { return out.max(gap - d); }
+        (gap - d - way(b)).max(out)
     };
     let s = Manifold::from_sdf(value, (lo.to_array(), hi.to_array()), cell, 0.0, -1.0);
     s.status().map_err(|e| format!("remplissage impossible ({e:?})"))?;
     if s.is_empty() || s.volume() <= 0.0 { return Ok(None); }
     let m = Solid { m: s, patches: vec![] }.mesh();
     Ok(Some(m))
+}
+
+/// How far two surfaces are from each other, and where: a point of `a`, the nearest of `b`. Two solids that go into one
+/// another have to be told apart from two that do not by their common volume.
+pub fn apart(a: &Mesh, b: &Mesh) -> (f64, DVec3, DVec3) {
+    use rayon::prelude::*;
+    a.bvh();
+    b.bvh();
+    // Coarse shapes come nearest along an edge: its middle counts too.
+    let tries = |m: &Mesh| -> Vec<glam::Vec3> {
+        let mut l = m.verts.clone();
+        if m.tris.len() < 20_000 { l.extend(m.tris.iter().flat_map(|t| (0..3).map(|k| (m.verts[t[k] as usize] + m.verts[t[(k + 1) % 3] as usize]) / 2.0))); }
+        l
+    };
+    let best = |from: &Mesh, to: &Mesh| -> Vec<(f32, glam::Vec3)> {
+        let mut l: Vec<(f32, glam::Vec3)> = tries(from).into_par_iter().map(|p| { let n = to.nearest(p); (n.distance, n.point) }).collect();
+        let k = l.len().min(16);
+        if k > 0 && k < l.len() { l.select_nth_unstable_by(k - 1, |a, b| a.0.total_cmp(&b.0)); }
+        l.truncate(k);
+        l
+    };
+    let on_b = best(a, b).into_iter().map(|x| x.1);
+    let back: Vec<glam::Vec3> = best(b, a).into_iter().map(|x| b.nearest(x.1).point).collect();
+    // From one surface to the other and back, until the two points stay.
+    on_b.chain(back).map(|mut q| {
+        let mut p = a.nearest(q).point;
+        for _ in 0..40 { let next = b.nearest(p).point; if next.distance(q) < 1e-6 { break; } q = next; p = a.nearest(q).point; }
+        (p.as_dvec3().distance(q.as_dvec3()), p.as_dvec3(), q.as_dvec3())
+    }).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((f64::MAX, DVec3::ZERO, DVec3::ZERO))
+}
+
+/// Fewer triangles, the surface moved by no more than `tolerance`.
+pub fn lighter(m: &Mesh, tolerance: f64) -> Result<Mesh, String> {
+    let s = solid(m, &DAffine3::IDENTITY)?;
+    let out = Solid { m: s.m.simplify(tolerance), patches: vec![] };
+    if out.is_empty() { return Err("il ne resterait rien".into()); }
+    Ok(out.finish()?.mesh)
 }
 
 /// The same solid made of even triangles, closed whatever the state of the source (folds, pieces inside one another).

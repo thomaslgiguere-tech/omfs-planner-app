@@ -19,24 +19,28 @@ use std::time::Instant;
 
 /// The panels, in the add-on's order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Section { Case, Seg, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Print, Assistant }
-impl Section { pub const ALL: [Section; 22] = { use Section::*; [Case, Seg, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Print, Assistant] }; }
+pub enum Section { Case, Seg, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Create, Print, Assistant }
+impl Section { pub const ALL: [Section; 23] = { use Section::*; [Case, Seg, Objects, View, Analysis, Registration, Landmarks, Frame, Genio, GenioMove, Ortho, Lefort, Condyle, Intermediate, Ceph, Occlusion, Splint, Model, Text, Guide, Create, Print, Assistant] }; }
 
 plan::choices! {
     /// Parts of the application one can do without. What is not in one of them is always there.
     pub enum Module { Genio = "Génioplastie", Ortho = "Orthognathique", Occlusion = "Occlusion et splints", Model = "Modèles imprimés", Guide = "Guides et atelier" }
 }
 impl Section {
-    pub fn module(self) -> Option<Module> {
+    /// It is there as long as one of these is on; none: always.
+    pub fn modules(self) -> &'static [Module] {
         use Section::*;
-        Some(match self {
-            Genio | GenioMove => Module::Genio,
-            Ortho | Lefort | Condyle | Ceph => Module::Ortho,
-            Registration | Intermediate | Occlusion | Splint => Module::Occlusion,
-            Model => Module::Model,
-            Guide | Text => Module::Guide,
-            Case | Seg | Objects | View | Analysis | Landmarks | Frame | Print | Assistant => return None,
-        })
+        match self {
+            Genio | GenioMove => &[Module::Genio],
+            Ortho | Lefort | Condyle | Ceph => &[Module::Ortho],
+            Registration | Intermediate | Occlusion | Splint => &[Module::Occlusion],
+            Model => &[Module::Model],
+            // The surgical guide goes with the bone cuts; the free workshop stands alone.
+            Guide => &[Module::Genio, Module::Ortho],
+            Text => &[Module::Guide, Module::Genio, Module::Ortho, Module::Model, Module::Occlusion],
+            Create => &[Module::Guide],
+            Case | Seg | Objects | View | Analysis | Landmarks | Frame | Print | Assistant => &[],
+        }
     }
 }
 
@@ -429,7 +433,7 @@ impl App {
         self.redraw();
     }
 
-    pub fn has(&self, s: Section) -> bool { s.module().is_none_or(|m| !self.off.contains(&m)) }
+    pub fn has(&self, s: Section) -> bool { s.modules().is_empty() || s.modules().iter().any(|m| !self.off.contains(m)) }
     pub fn set_module(&mut self, m: Module, on: bool) {
         self.off.retain(|x| *x != m);
         if !on { self.off.push(m); }

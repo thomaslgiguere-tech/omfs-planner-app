@@ -30,6 +30,7 @@ pub mod section;
 pub mod seg;
 pub mod soft;
 pub mod splint;
+pub mod studio;
 pub mod tissue;
 pub mod text;
 

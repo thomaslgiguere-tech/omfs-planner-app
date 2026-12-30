@@ -164,6 +164,7 @@ record! {
         pub soft: crate::soft::Soft = Default::default(),
         pub plate: crate::plate::Plate = Default::default(),
         pub writing: crate::parts::Writing = Default::default(),
+        pub studio: crate::studio::Studio = Default::default(),
         pub notes: BTreeMap<String, Json> = BTreeMap::new(),
     }
 }
@@ -205,6 +206,7 @@ impl Case {
         crate::movement::release(self, id);
         crate::occlusion::forget(self, id);
         crate::guide::forget(self, id);
+        self.studio.forms.retain(|f| f.object != id);
         crate::fit::forget(self, id);
         self.objects.retain(|o| o.id != id);
         self.registrations.retain(|r| r.scan != id);

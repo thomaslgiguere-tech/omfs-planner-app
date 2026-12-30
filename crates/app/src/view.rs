@@ -673,8 +673,8 @@ impl App {
                         let near = || [4.0, 8.0].into_iter().find_map(|r| (0..8).find_map(|k| tools::aim(self, from + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r)));
                         if let Some(h) = tools::aim(self, from).or_else(near) { tools::click(self, h); } else if self.tool.needs_surface() { self.warn("Cliquez sur une surface visible"); }
                     } else if self.brush.is_none() {
-                        // Like Blender: what is locked lets the click through.
-                        let hit = self.pick_where(self.cam.ray(from, self.view_size()), |o| movement::can_be_chosen(o)).map(|h| h.object);
+                        // Like Blender: what is locked lets the click through. In the free workshop any object may be worked on (on a copy).
+                        let hit = self.pick_where(self.cam.ray(from, self.view_size()), |o| movement::can_be_chosen(o) || self.active == Section::Create).map(|h| h.object);
                         if !(shift && hit.is_none()) { let new = self.selected != hit; self.selected = hit; if new { crate::panels::follow(self); self.say_how_it_turns(); } }
                     }
                     self.redraw();

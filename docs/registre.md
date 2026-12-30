@@ -102,7 +102,12 @@ Les points à confirmer sont dans `journal.md`.
 | Base de modèle | Identique | 4 | `model_base.py` | à essayer |
 | Contrôle de l'occlusion avec le STL « bite » | Identique | 4 | `model_base.py` | à essayer sur un vrai bite |
 | Fusion dents + os | Identique | 4 | `tooth_bone.py` | à essayer |
-| Cylindres ajustables | Identique | 4 | `cylinders.py` | partiel : manchons et trous seulement |
+| Cylindres ajustables | Identique | 4 | `cylinders.py` ; formes du Mode création (cylindre, bloc, sphère), dimensions tapées | à essayer |
+| Mode création libre : tous les outils d'emblée, sur n'importe quel objet ou STL ; module « Guides et atelier » | Remplacé | 4 | Demande du chirurgien (2026-12-29) ; `guide_workshop.py`, Meshmixer | à essayer |
+| Union qui ferme les fentes : combler, rapprocher ou laisser ; pièces reprenables ; soustraire ; garder le commun | Remplacé | 4 | Demande du chirurgien ; `plan::studio`, preuves sur formes synthétiques | à essayer |
+| Socle sous une pièce, zone poussée ou creusée, coque sur une zone, deux moitiés d'une coupe | Simplifié | 4 | `plan::studio` | à essayer |
+| Nettoyer un maillage : réparer, remettre à l'endroit, séparer les morceaux, alléger, refaire | Simplifié | 4 | `plan::studio` | à essayer |
+| Fenêtre des mouvements : se déplace, s'agrandit par un coin, garde sa place | Remplacé | 3 | Demande du chirurgien (2026-12-29) ; `table.rs` | à essayer |
 | Chape | Identique | 4 | `splint.py` ; la génioplastie en a besoin | à essayer |
 | Splint, trous de fils | Identique | 6 | `splint.py`, `splint_holes.py` | à essayer |
 | Splint intermédiaire, allégement à l'ouverture | Identique | 6 | `intermediate.py`, `opening_relief.py` | à essayer |

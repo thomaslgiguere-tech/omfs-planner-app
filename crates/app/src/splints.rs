@@ -69,7 +69,7 @@ pub fn before_frame(app: &mut App) {
 pub fn decor(app: &App, d: &mut Decor) {
     let (c, u) = (app.case(), &app.ui.more.splint);
     if let Tool::Text(_, Some((a, _))) = &app.tool { d.ball(*a, 0.4, [1.0, 0.85, 0.2, 1.0]); }
-    if let Some((id, step)) = u.text && matches!(app.active, Section::Splint | Section::Text | Section::Model | Section::Guide) && let Some(o) = c.get(id).filter(|o| o.visible) && let Some(t) = parts::steps(o).iter().find(|s| s.id == step).and_then(|s| s.text.as_ref()) {
+    if let Some((id, step)) = u.text && matches!(app.active, Section::Splint | Section::Text | Section::Model | Section::Guide | Section::Create) && let Some(o) = c.get(id).filter(|o| o.visible) && let Some(t) = parts::steps(o).iter().find(|s| s.id == step).and_then(|s| s.text.as_ref()) {
         for p in [t.start, t.end] { d.ball(o.pose.transform_point3(p), 0.4, [1.0, 0.85, 0.2, 1.0]); }
     }
     if !here(app) { return; }
@@ -128,7 +128,7 @@ pub fn splint(app: &mut App, ui: &mut Panel) {
     let Some(id) = splint::current(app.case(), app.selected).map(|o| o.id) else { return };
     if !cap { boxed(ui, "Trous pour fil d'ostéosynthèse (au besoin)", |ui| wire(app, ui, id)); }
     if !cap && app.case().get(id).unwrap().made_by == splint::SOLID { boxed(ui, "Ouverture de la mâchoire (au besoin)", |ui| relief(app, ui, id)); }
-    boxed(ui, "5. Texte et vérification", |ui| writing(app, ui, id));
+    boxed(ui, "5. Texte et vérification", |ui| { writing(app, ui, id); finish(app, ui, id); });
 }
 
 fn arches(app: &mut App, ui: &mut Panel, cap: bool) {
@@ -323,7 +323,7 @@ pub fn text(app: &mut App, ui: &mut Panel) {
     let at = target(app);
     app.object_of(ui, "Pièce", at, writable, |c| c.writing.part, |c, v| c.writing.part = v);
     if let Some(o) = app.object() && at != Some(o.id) && !writable(o) { let t = format!("{} vient du patient ou est verrouillé : écrivez sur une pièce", o.name); help(ui, t); }
-    if let Some(id) = at { writing(app, ui, id); }
+    if let Some(id) = at { writing(app, ui, id); finish(app, ui, id); }
 }
 
 fn settings(app: &mut App, ui: &mut Panel, get: &dyn Fn(&Case) -> Text, set: &dyn Fn(&mut Case, Text)) {
@@ -357,7 +357,6 @@ pub fn writing(app: &mut App, ui: &mut Panel, id: Id) {
             if cross(ui).on_hover_text("Enlever ce texte").clicked() { app.now("Enlever un texte", |c| parts::remove(c, id, s)); }
         });
     }
-    finish(app, ui, id);
 }
 
 /// Checked, then exported.
@@ -372,7 +371,7 @@ pub fn finish(app: &mut App, ui: &mut Panel, id: Id) {
         if ui.button("Exporter le STL…").clicked() { export(app, id, name); }
     });
     let Some(k) = app.ui.more.splint.checks.lock().unwrap().get(&id).filter(|k| k.0 == uid).map(|k| k.1.clone()) else { return };
-    if k.open > 0 { bad(ui, format!("{} arêtes ouvertes", k.open)); } else { mark(ui, k.volume > 0.0, if k.volume > 0.0 { "Maillage fermé" } else { "Maillage à l'envers" }); }
+    if k.open > 0 { bad(ui, format!("{} arêtes ouvertes", k.open)); } else { mark(ui, k.volume > 0.0, if k.volume > 0.0 { "Maillage fermé" } else { "Maillage à l'envers (Mode création : Réparer)" }); }
     if k.crossings > 0 { bad(ui, format!("Surface qui se croise : {} triangles", k.crossings)); }
     if k.pieces != 1 { bad(ui, format!("{} morceaux séparés", k.pieces)); }
     for t in &k.texts {

@@ -69,7 +69,7 @@ fn put(case: &mut Case, d: Dental) { match case.model.made.iter_mut().find(|x| x
 pub fn make(case: &mut Case, scan: Id, p: &Progress) -> Result<String, String> {
     let mut d = of(case, scan);
     p.say("Fermeture du scan en modèle");
-    let o = case.get(scan).filter(|o| o.role == Role::Scan).ok_or("Choisissez d'abord un scan d'arcade")?;
+    let o = case.get(scan).filter(|o| o.role == Role::Scan || !kernel::repair::is_closed(&o.mesh.tris)).ok_or("Choisissez d'abord une surface ouverte (un scan d'arcade)")?;
     let known = case.frame.map(|_| o.pose.inverse().transform_vector3(case.axes()[2]).normalize());
     let up = base::occlusal(&o.mesh, known) * if d.flip { -1.0 } else { 1.0 };
     let upper = [case.model.upper, case.occlusion.upper].contains(&Some(scan)) || ortho::is_upper(&o.name);

@@ -38,6 +38,29 @@ pub const CHIN_GHOST_ALPHA: f64 = 0.4;
 pub const GUIDE_THICKNESS: f64 = 3.0;
 /// Smoothing passes on the outside face only of an extracted guide.
 pub const GUIDE_SMOOTH: usize = 10;
+/// mm, free workshop: two pieces nearer than this are made to touch when they are united
+pub const JOIN_GAP: f64 = 1.0;
+/// mm, grid the filler between two pieces is computed on; a fifth of the gap when that is finer, never below the second
+pub const JOIN_VOXEL: f64 = 0.2;
+pub const JOIN_VOXEL_MIN: f64 = 0.05;
+/// mm, how far a piece brought against another goes into it, so that the two hold
+pub const JOIN_BITE: f64 = 0.05;
+/// mm, how far cleaning the seams of a union may move the surface
+pub const JOIN_TIDY: f64 = 0.001;
+/// mm, sizes of a new cylinder (diameter, length), block and ball
+pub const FORM_CYLINDER: [f64; 2] = [5.0, 20.0];
+pub const FORM_BLOCK: [f64; 3] = [20.0, 20.0, 10.0];
+pub const FORM_BALL: f64 = 10.0;
+/// mm, stand under a part: height, how far it goes past it, how far the part sinks into it
+pub const STAND_HEIGHT: f64 = 5.0;
+pub const STAND_MARGIN: f64 = 3.0;
+pub const STAND_SINK: f64 = 1.5;
+/// mm, a painted zone pushed out or in
+pub const ZONE_PUSH: f64 = 1.0;
+/// mm, how far lightening a mesh may move its surface
+pub const LIGHTEN_TOLERANCE: f64 = 0.02;
+/// mm³, a loose piece smaller than this is a crumb
+pub const CRUMB_VOLUME: f64 = 1.0;
 /// Strength of the one pass that smooths all that is not protected.
 pub const POLISH_STRENGTH: f32 = 0.5;
 /// The outer edge of a guide circled by points is levelled over this length (mm).

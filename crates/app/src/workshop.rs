@@ -43,10 +43,14 @@ type On = (u64, Vec<DVec3>);
 const GHOST: [f32; 4] = [0.35, 0.7, 1.0, 0.55];
 const GOLD: [f32; 4] = params::SCREW_COLOUR;
 const PIN: [f32; 4] = [0.3, 0.75, 1.0, 1.0];
-fn here(app: &App) -> bool { matches!(app.active, Section::Guide | Section::Model) }
+fn here(app: &App) -> bool { matches!(app.active, Section::Guide | Section::Model | Section::Create) }
 /// The part the tool in hand works on.
 fn worked(app: &App) -> Option<Id> { if app.active == Section::Model { plan::model::pin_models(app.case()).0 } else { target(app) } }
-fn target(app: &App) -> Option<Id> { guide::target(app.case(), app.selected) }
+fn target(app: &App) -> Option<Id> {
+    // The free workshop never works on another object than the one it shows.
+    if app.active == Section::Create { return crate::studio::chosen(app).filter(|i| guide::is_part(app.case(), app.case().get(*i).unwrap())); }
+    guide::target(app.case(), app.selected) 
+}
 
 // --- In the view
 
@@ -165,7 +169,7 @@ fn forming(app: &App, d: &mut Decor) {
 // --- Gestures
 
 /// Tools that follow the mouse through the air.
-pub fn free(t: &Tool) -> bool { matches!(t, Tool::Sleeve | Tool::Female(Some(_))) }
+pub fn free(t: &Tool) -> bool { matches!(t, Tool::Sleeve | Tool::Female(Some(_)) | Tool::Form(_)) }
 
 pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
     let ray = app.cam.ray(p, app.view_size());
@@ -204,10 +208,18 @@ pub fn hover(app: &mut App, p: Vec2) {
             foot = on_plane(r, q, foot);
             if let Ok(s) = pins::draft(c, *part, foot) { l = pins::ghost(c, &s).into_iter().map(Arc::new).collect(); }
         },
+        Tool::Form(k) => { let (at, n) = form_at(app, p); l.push(Arc::new(plan::studio::preview(*k, at, n))); }
         _ => {}
     }
     (app.ui.more.shop.ghost, app.ui.more.shop.on_screw, app.ui.more.shop.foot) = (l, on, foot);
     app.redraw();
+}
+
+/// On the surface under the mouse, along its normal; in the air, upright at the depth one looks at.
+fn form_at(app: &App, p: Vec2) -> (DVec3, DVec3) {
+    if let Some(h) = app.pick(p) { return (h.at, h.normal); }
+    let c = app.cam.center.as_dvec3();
+    (on_plane(ray(app, p), (c, app.cam.back().as_dvec3()), c), DVec3::Z)
 }
 
 pub fn click_free(app: &mut App, p: Vec2) {
@@ -223,6 +235,7 @@ pub fn click_free(app: &mut App, p: Vec2) {
             app.tell("Pin femelle", |c| { let s = pins::draft(c, part, at)?; pins::add(c, s) });
             app.tool = Tool::Female(None);
         }
+        Tool::Form(k) => { let (at, n) = form_at(app, p); crate::studio::placed(app, k, at, n); }
         _ => {}
     }
     app.ui.more.shop.ghost.clear();
@@ -374,8 +387,12 @@ pub fn fold(ui: &mut Panel, title: &str, open: bool, body: impl FnOnce(&mut Pane
         folding(ui, title, CollapsingHeader::new(RichText::new(title).strong()).id_salt((title, open)).default_open(open), |h, ui| h.show_unindented(ui, body));
     });
 }
-fn take(app: &mut App, t: Tool) { app.stop_brush(); let on = std::mem::discriminant(&app.tool) != std::mem::discriminant(&t); app.tool = if on { t } else { Tool::None }; app.ui.more.shop.ghost.clear(); app.redraw(); }
-pub fn tool(app: &mut App, ui: &mut Panel, label: &str, tip: &str, t: Tool) { let on = std::mem::discriminant(&app.tool) == std::mem::discriminant(&t); if ui.add(Button::new(label).selected(on)).on_hover_text(tip).clicked() { take(app, t); } }
+fn take(app: &mut App, t: Tool) {
+    if matches!(t, Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Sleeve) && app.active == Section::Create { let Some(id) = crate::studio::chosen(app) else { return app.warn("Choisissez d'abord un objet") }; if crate::studio::mine(app, id, false).is_none() { return; } }
+    app.stop_brush(); let on = !same(&app.tool, &t); app.tool = if on { t } else { Tool::None }; app.ui.more.shop.ghost.clear(); app.redraw(); }
+/// The same tool, whichever click of it one is at.
+fn same(a: &Tool, b: &Tool) -> bool { if let (Tool::Form(a), Tool::Form(b)) = (a, b) { a == b } else { std::mem::discriminant(a) == std::mem::discriminant(b) } }
+pub fn tool(app: &mut App, ui: &mut Panel, label: &str, tip: &str, t: Tool) { let on = same(&app.tool, &t); if ui.add(Button::new(label).selected(on)).on_hover_text(tip).clicked() { take(app, t); } }
 
 pub fn panel(app: &mut App, ui: &mut Panel) {
     let id = target(app);
@@ -420,6 +437,7 @@ fn picking(app: &mut App, ui: &mut Panel, id: Id, what: Option<Paint>, tip: &str
     ui.horizontal(|ui| for (p, name, how) in [(Pick::Brush, "Peindre", tip), (Pick::Lasso, "Lasso", "Entourez la zone : seule la surface visible est prise. Ctrl : enlever"), (Pick::Facet, "Face", "Cliquez une face : prise jusqu'à ses arêtes vives. Ctrl : enlever")] {
         let now = on && app.ui.more.shop.pick == p;
         if toggle(ui, now, name).on_hover_text(how).clicked() {
+            let Some(id) = crate::studio::mine(app, id, true) else { return };
             app.ui.more.shop.pick = p;
             if now { app.stop_brush(); } else if !on { match what { Some(w) => app.paint(id, w), None => { app.selected = Some(id); app.take_brush(Brush::Mask); } } }
         }
@@ -427,6 +445,7 @@ fn picking(app: &mut App, ui: &mut Panel, id: Id, what: Option<Paint>, tip: &str
     if on && app.ui.more.shop.pick == Pick::Facet { app.number(ui, "Angle d'arête vive", deg(1.0, 90.0), |c| c.guide.sharp, |c, v| c.guide.sharp = v); }
     ui.horizontal_wrapped(|ui| for how in Change::ALL {
         if ui.small_button(how.label()).clicked() {
+            let Some(id) = crate::studio::mine(app, id, true) else { return };
             if !on { match what { Some(w) => app.paint(id, w), None => { app.selected = Some(id); if app.brush != Some(Brush::Mask) { app.take_brush(Brush::Mask); } } } }
             app.change_mask(|m, z| guide::changed(m, z, *how));
         }
@@ -498,12 +517,18 @@ fn cuts(app: &mut App, ui: &mut Panel, id: Id) {
     });
     if now.is_some() { help(ui, "Suit le trait de génioplastie s'il change."); }
     ui.separator();
+    trims(app, ui, id, false);
+}
+
+/// Plane cuts drawn as a line; `halves`: the other side can be kept as well.
+pub fn trims(app: &mut App, ui: &mut Panel, id: Id, halves: bool) {
     tool(app, ui, "Couper par une ligne", "Placez la vue, puis glissez une ligne à travers la pièce", Tool::Trim);
     for (n, name) in app.case().guide.trims.iter().filter(|t| t.part == id).enumerate().map(|(i, t)| (t.n, format!("Coupe {}", i + 1))).collect::<Vec<_>>() {
         ui.push_id(n, |ui| {
             ui.horizontal(|ui| {
                 ui.label(&name);
                 if ui.small_button("Autre côté").clicked() { app.now("Autre côté", |c| { if let Some(t) = c.guide.trims.iter_mut().find(|t| t.n == n) { (t.normal, t.shift) = (-t.normal, -t.shift); } Ok(()) }); }
+                if halves && ui.small_button("Garder les deux").on_hover_text("La moitié enlevée devient un objet à part").clicked() { app.now("Garder les deux moitiés", |c| plan::studio::other_half(c, id, n)); }
                 if cross(ui).on_hover_text("Enlever cette coupe").clicked() { app.now("Enlever une coupe", |c| { guide::remove(c, What::Trim, n); Ok(()) }); }
             });
             app.number(ui, "Décaler", mm(-100.0, 100.0), move |c| c.guide.trims.iter().find(|t| t.n == n).map_or(0.0, |t| t.shift), move |c, v| if let Some(t) = c.guide.trims.iter_mut().find(|t| t.n == n) { t.shift = v; });
@@ -511,7 +536,7 @@ fn cuts(app: &mut App, ui: &mut Panel, id: Id) {
     }
 }
 
-fn screws(app: &mut App, ui: &mut Panel) {
+pub fn screws(app: &mut App, ui: &mut Panel) {
     tool(app, ui, "Placer des vis", "Deux clics sur l'os : l'entrée, puis la sortie. Les bouts restent déplaçables", Tool::Screw(None));
     crate::panels::see_through(app, ui);
     app.number(ui, "Diamètre", mm(0.5, 6.0), |c| c.guide.screw, |c, v| c.guide.screw = v);
@@ -523,6 +548,13 @@ fn screws(app: &mut App, ui: &mut Panel) {
 }
 
 fn sleeves(app: &mut App, ui: &mut Panel, id: Id) {
+    drills(app, ui, id);
+    ui.separator();
+    ui.label(RichText::new("Trous").strong());
+    holes(app, ui, id);
+}
+
+pub fn drills(app: &mut App, ui: &mut Panel, id: Id) {
     ui.label(RichText::new("Manchons de forage").strong());
     app.number(ui, "Ø du tube (0 : sans)", mm(0.0, 20.0), |c| c.guide.next_sleeve.tube, |c, v| c.guide.next_sleeve.tube = v);
     app.number(ui, "Ø du trou (0 : sans)", fine(0.0, 20.0), |c| c.guide.next_sleeve.bore, |c, v| c.guide.next_sleeve.bore = v);
@@ -539,8 +571,9 @@ fn sleeves(app: &mut App, ui: &mut Panel, id: Id) {
             if ui.small_button("Enlever").clicked() { app.now("Enlever un manchon", |c| { guide::remove(c, What::Sleeve, n); Ok(()) }); }
         }));
     }
-    ui.separator();
-    ui.label(RichText::new("Trous").strong());
+}
+
+pub fn holes(app: &mut App, ui: &mut Panel, id: Id) {
     ui.horizontal(|ui| { tool(app, ui, "Fixation (1 clic)", "Droit à travers le guide, sous le clic", Tool::Fixation); tool(app, ui, "Irrigation (2 clics)", "D'un point à l'autre, où vous voulez", Tool::Irrigation(None)); });
     app.number(ui, "Ø fixation", fine(0.5, 10.0), |c| c.guide.fixation, |c, v| c.guide.fixation = v);
     app.number(ui, "Ø irrigation", fine(0.5, 10.0), |c| c.guide.irrigation, |c, v| c.guide.irrigation = v);
@@ -571,7 +604,7 @@ pub fn pin_list(app: &mut App, ui: &mut Panel, model: bool) {
     }
 }
 
-fn pin(app: &mut App, ui: &mut Panel, id: Id) {
+pub fn pin(app: &mut App, ui: &mut Panel, id: Id) {
     if pins::plane(app.case()).is_none() { return help(ui, "Les pins s'arrêtent sur le trait d'ostéotomie : placez-le d'abord (panneau Ostéotomie)."); }
     let cap = pins::cap(app.case());
     if cap != Some(id) { tool(app, ui, "Pin femelle sur le guide", "Cliquez sur le bord du guide, glissez dans le plan du trait, cliquez pour fixer", Tool::Female(None)); }
@@ -592,7 +625,7 @@ fn pin(app: &mut App, ui: &mut Panel, id: Id) {
     pin_sizes(app, ui, false);
 }
 
-fn bars(app: &mut App, ui: &mut Panel, id: Id) {
+pub fn bars(app: &mut App, ui: &mut Panel, id: Id) {
     app.number(ui, "Diamètre", mm(1.0, 20.0), |c| c.guide.bar, |c, v| c.guide.bar = v);
     tool(app, ui, "Renfort entre deux points", "Deux clics sur la pièce : un tube les relie, ses bouts fondus dans la surface", Tool::Bar(None));
     for (i, n) in app.case().guide.bars.iter().filter(|b| b.part == id).map(|b| b.n).enumerate().collect::<Vec<_>>() {
@@ -614,11 +647,11 @@ pub fn brush_name(b: Brush) -> (&'static str, &'static str) {
     }
 }
 
-fn brushes(app: &mut App, ui: &mut Panel, id: Id) {
+pub fn brushes(app: &mut App, ui: &mut Panel, id: Id) {
     let sculpting = app.session.as_ref().is_some_and(|s| s.id == id && s.paint.is_none());
     ui.horizontal_wrapped(|ui| for b in [Brush::Smooth, Brush::Inflate, Brush::Clay, Brush::Flatten, Brush::Grab, Brush::Mask] {
         let (name, tip) = brush_name(b);
-        if toggle(ui, sculpting && app.brush == Some(b), name).on_hover_text(tip).clicked() { app.selected = Some(id); app.ui.more.shop.pick = Pick::Brush; if !sculpting { app.end_sculpt(); app.brush = None; } app.take_brush(b); }
+        if toggle(ui, sculpting && app.brush == Some(b), name).on_hover_text(tip).clicked() { let Some(id) = crate::studio::mine(app, id, true) else { return }; app.selected = Some(id); app.ui.more.shop.pick = Pick::Brush; if !sculpting { app.end_sculpt(); app.brush = None; } app.take_brush(b); }
     });
     if let Some(b) = app.brush.filter(|_| sculpting) {
         let (new, _) = number(ui, "Force (Shift + F)", app.strength[b as usize] as f64, part());
@@ -638,11 +671,13 @@ fn brushes(app: &mut App, ui: &mut Panel, id: Id) {
     help(ui, "Sur un guide ou une gouttière, la face posée sur le patient est protégée d'elle-même.");
     ui.horizontal(|ui| {
         if ui.button("Protéger l'intrados").on_hover_text("Tout ce qui est à moins de 1 mm d'un os, de dents ou d'un scan").clicked() {
+            let Some(id) = crate::studio::mine(app, id, true) else { return };
             app.selected = Some(id);
             if app.brush.is_none() || !sculpting { app.end_sculpt(); app.brush = None; app.take_brush(Brush::Mask); }
             match guide::intrados(app.case(), id) { Some(z) => app.change_mask(move |_, old| if old.0.len() == z.0.len() { Zones(Arc::new(old.0.iter().zip(z.0.iter()).map(|(a, b)| a.max(*b)).collect())) } else { z }), None => app.warn("Aucune surface de cette pièce n'est près d'un os, de dents ou d'un scan") }
         }
         if ui.button("Polir le reste").on_hover_text("Lisse d'un coup tout ce qui n'est pas protégé").clicked() {
+            let Some(id) = crate::studio::mine(app, id, true) else { return };
             app.selected = Some(id);
             if !sculpting { app.end_sculpt(); app.brush = None; app.take_brush(Brush::Smooth); }
             app.polish();
@@ -651,7 +686,7 @@ fn brushes(app: &mut App, ui: &mut Panel, id: Id) {
     picking(app, ui, id, None, "Peindre la protection. Ctrl : enlever");
 }
 
-fn area(app: &mut App, ui: &mut Panel, id: Id) {
+pub fn area(app: &mut App, ui: &mut Panel, id: Id) {
     help(ui, "Peignez une zone de la pièce (en violet), puis choisissez quoi en faire.");
     picking(app, ui, id, Some(Paint::Area), "Glissez sur la pièce. Ctrl : enlever");
     let ready = !guide::area_of(app.case(), id).0.is_empty() || app.painting(id, Paint::Area);

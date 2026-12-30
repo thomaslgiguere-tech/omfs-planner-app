@@ -93,6 +93,8 @@ pub fn made(part: &Part, clear: Option<&Shape>) -> Result<(Shape, Vec<Step>), St
     let surface = l.iter().any(|x| x.on && x.kind == Kind::Text).then(|| s.mesh());
     let s = done(s, &mut l, &[Kind::Text, Kind::Cut, Kind::Edge, Kind::Hole], &surface, clear)?;
     if s.volume() < 1e-6 { return Err("il ne resterait rien de la pièce".into()); }
+    // Whole objects united: their seams are cleaned. The guide's own steps stay as they were compared with the add-on.
+    let s = if l.iter().any(|x| x.on && x.kind == Kind::Join && !x.source.starts_with(crate::guide::OWN)) { s.tidy(JOIN_TIDY) } else { s };
     let mesh = s.finish()?.mesh;
     Ok((swept(&mesh).unwrap_or(mesh).into(), l))
 }

@@ -179,6 +179,21 @@ pub static ALL: &[Command] = commands! {
     "mask_change" "Modifier le masque" "object, how (Grow, Shrink, Smooth, Invert, Clear)" |c, _, a| { let id = a.object(c, "object")?; let o = c.get_mut(id).unwrap(); o.zones = guide::changed(parts::base(o), &o.zones, a.get("how")?); Ok(String::new()) };
     "mask_intrados" "Protéger l'intrados" "object" |c, _, a| { let id = a.object(c, "object")?; let z = guide::intrados(c, id).ok_or("Aucune surface près d'un os, de dents ou d'un scan")?; c.get_mut(id).unwrap().zones = z; Ok(String::new()) };
     "patch" "Modifier la zone peinte d'une pièce" "object, how (Erase, Densify, Smooth, Separate)" |c, _, a| { let id = a.object(c, "object")?; guide::patch(c, id, a.get("how")?) };
+    "combine" "Unir, soustraire ou garder le commun" "object, with (noms ou numéros), how (Union, Subtract, Common) ; réglages dans studio (meet, reach)" |c, p, a| {
+        let id = a.object(c, "object")?;
+        let with = a.0.get("with").list().iter().map(|j| Args(Json::obj([("with", j.clone())])).object(c, "with")).collect::<Result<Vec<_>, _>>()?;
+        crate::studio::combine(c, id, &with, a.get("how")?, p)
+    };
+    "take_back" "Reprendre une pièce unie" "object, step" |c, _, a| { let id = a.object(c, "object")?; crate::studio::take_back(c, id, a.num("step")? as u32)?; Ok(String::new()) };
+    "melt" "Fondre les étapes dans la pièce" "object" |c, _, a| { let id = a.object(c, "object")?; crate::studio::melt(c, id) };
+    "form" "Ajouter une forme" "kind (Cylinder, Block, Ball), at, normal" |c, _, a| { crate::studio::add_form(c, a.get("kind")?, a.point("at")?, a.point("normal")?); Ok(String::new()) };
+    "stand" "Socle sous une pièce" "object, down [x,y,z], side [x,y,z]" |c, _, a| { let id = a.object(c, "object")?; crate::studio::stand(c, id, a.point("down")?, a.point("side")?)?; Ok(String::new()) };
+    "other_half" "Garder aussi l'autre moitié" "object, n (coupe)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::other_half(c, id, a.num("n")? as u32).map(|_| String::new()) };
+    "zone_push" "Pousser la zone peinte" "object, by (mm, négatif : creuser)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::push(c, id, a.num("by")?) };
+    "zone_shell" "Coque depuis la zone peinte" "object, gap, thickness" |c, _, a| { let id = a.object(c, "object")?; crate::studio::shell(c, id, a.num("gap")?, a.num("thickness")?).map(|_| String::new()) };
+    "mend" "Réparer le maillage" "object" |c, _, a| { let id = a.object(c, "object")?; crate::studio::mend(c, id) };
+    "split_pieces" "Séparer les morceaux" "object" |c, _, a| { let id = a.object(c, "object")?; crate::studio::split(c, id) };
+    "lighten" "Alléger le maillage" "object, by (mm)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::lighten(c, id, a.num("by")?) };
     "copy" "Copie modifiable" "object" |c, _, a| { let id = a.object(c, "object")?; guide::copy(c, id)?; Ok(String::new()) };
     "text" "Écrire sur une pièce" "object, a [x,y,z], b [x,y,z], normal [x,y,z] ; réglages dans writing.next" |c, _, a| { let id = a.object(c, "object")?; let t = c.writing.next.clone(); parts::write(c, id, a.point("a")?, a.point("b")?, a.point("normal")?, &t) };
     "part_step_delete" "Retirer une étape d'une pièce" "object, step" |c, _, a| { let id = a.object(c, "object")?; parts::remove(c, id, a.num("step")? as u32)?; Ok(String::new()) };
@@ -210,7 +225,7 @@ fn set(c: &mut Case, path: &str, value: Json) -> Result<String, String> {
     macro_rules! part { ($($f:ident),*) => { match *head { $(stringify!($f) => { let mut j = c.$f.save(); put(&mut j, rest, value)?; c.$f = Data::load(&j)?; })* _ => return Err(format!("Partie inconnue : {head}")) } } }
     // Surfaces are written as numbers: found again here.
     crate::case::SHAPES.set(c.occlusion.shapes().into_iter().chain(c.splint.shapes()).chain(c.guide.shapes()).map(|s| (s.0.uid, s.clone())).collect());
-    let out = (|| { part!(genio, ortho, occlusion, intermediate, splint, guide, model, writing, plate, name); Ok(()) })();
+    let out = (|| { part!(genio, ortho, occlusion, intermediate, splint, guide, model, writing, plate, studio, name); Ok(()) })();
     crate::case::SHAPES.take();
     out?;
     Ok(String::new())

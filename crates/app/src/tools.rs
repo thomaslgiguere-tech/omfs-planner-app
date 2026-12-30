@@ -43,6 +43,9 @@ pub enum Tool {
     /// `true`: between the printed models.
     Arm(bool),
     Rest,
+    /// The free workshop: the objects to unite with the part; a simple shape about to be placed.
+    With,
+    Form(plan::studio::Shaped),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -50,7 +53,7 @@ pub enum Spot { Cover(usize), Curve(usize), Outline(usize), Spring(usize, bool),
 
 impl Tool {
     pub fn takes_slices(&self) -> bool { matches!(self, Tool::Landmark(_)) }
-    pub fn needs_surface(&self) -> bool { !matches!(self, Tool::Sleeve | Tool::Trim | Tool::Female(Some(_))) }
+    pub fn needs_surface(&self) -> bool { !matches!(self, Tool::Sleeve | Tool::Trim | Tool::Female(Some(_)) | Tool::Form(_)) }
     pub fn workshop(&self) -> bool { matches!(self, Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest) }
 }
 
@@ -69,6 +72,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
         Tool::Text(id, _) => app.pick_where(ray, |o| o.id == *id),
         Tool::Piece => app.pick_where(ray, |o| app.case().seg.as_ref().is_some_and(|s| s.index(o.id).is_some())),
         Tool::Outline => crate::workshop::aim_bone(app, p),
+        Tool::With => { let id = crate::studio::chosen(app); app.pick_where(ray, |o| Some(o.id) != id) }
         t if t.workshop() => crate::workshop::aim(app, p),
         _ => app.pick(p),
     }
@@ -91,7 +95,8 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
 
 pub fn click(app: &mut App, h: Hit) {
     match app.tool.clone() {
-        Tool::None | Tool::Cuts => {}
+        Tool::None | Tool::Cuts | Tool::Form(_) => {}
+        Tool::With => crate::studio::add_with(app, h.object),
         Tool::Outline => { app.now("Point du contour", |c| plan::outline::add(c, h.object, h.at)); }
         Tool::Piece => crate::begin::click(app, h.object, h.at),
         Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest => crate::workshop::click(app, h),
@@ -164,6 +169,8 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Cover => "Points de couverture : cliquez jusqu'où la gouttière descend, sur les deux arcades   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
         Tool::Curve => "Courbe d'arcade : cliquez les cuspides d'un bout à l'autre   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
         Tool::Outline => crate::workshop::outline_prompt(app),
+        Tool::With => "Cliquez les objets à unir ou à soustraire (orange : choisi ; un autre clic l'enlève)   ·   Entrée ou Échap : terminer".into(),
+        Tool::Form(k) => format!("{} : cliquez où le placer, sur une surface ou dans le vide   ·   Échap : annuler", k.label()),
         Tool::Wire => "Trous pour fil : cliquez dans le débord vers la joue   ·   Retour : enlever le dernier   ·   Échap : terminer".into(),
         Tool::Text(_, None) => "Texte : cliquez où il commence   ·   Échap : terminer".into(),
         Tool::Text(_, Some(_)) => "Texte : cliquez où il finit   ·   Retour : reprendre".into(),

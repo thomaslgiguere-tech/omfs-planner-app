@@ -26,7 +26,7 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **13.** Une fois l'occlusion validée : ressorts, carte, fantôme et empreintes quittent la vue. Pareil pour les points d'un splint terminé.
 - [ ] **14.** Un clic traverse les objets verrouillés ; un clic à côté (8 pixels ou moins) prend la surface voisine.
 - [ ] **15.** Pendant les arrêts de la BSSO, la vue passe de profil et la mandibule se cache. Trop brusque ?
-- [ ] **16.** Le tableau du mouvement couvre le bas à droite de la vue. Le rendre plus étroit, ou déplaçable ?
+- [x] **16.** Le tableau du mouvement couvrait le bas à droite de la vue : il se déplace et change de taille depuis le 2026-12-29 (points 113 et 114).
 - [ ] **17.** Le ressort central s'appelle « Midline », comme dans l'add-on. Le traduire ?
 
 ## D. Différences voulues avec l'add-on
@@ -143,3 +143,21 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **97.** Terminer : cliquer le premier point, ou Entrée. Le contour est toujours fermé, même sans ce clic.
 - [ ] **98.** Le guide s'arrête exactement sur la courbe, côté os. Son bord extérieur est adouci sur 3 mm pour ne pas suivre chaque bosse de l'os ; l'intrados n'est pas touché. Le « Dessin » garde le bord de Blender.
 - [ ] **99.** Le contour se cache une fois le guide créé. « Tracer le contour » le ramène ; le guide pâlit pendant ce temps. Déplacer un point ne refait pas un guide déjà créé : il faut cliquer de nouveau « Créer le guide ».
+
+## O. Mode création libre et fenêtre des mouvements (2026-12-29)
+
+- [ ] **100.** « Mode création (guide) » reste identique ; il suit maintenant les modules Génioplastie et Orthognathique. « Mode création » est le nouveau panneau libre du module « Guides et atelier ».
+- [ ] **101.** Un clic dans la vue choisit n'importe quel objet, même un os verrouillé. Ce qui vient du patient est copié tout seul au premier changement ; l'original est caché et intact.
+- [ ] **102.** Unir des pièces qui ne se touchent pas : « Combler » par défaut, car rien ne bouge et l'ajustement sur le patient est gardé. « Rapprocher » glisse la pièce jusqu'au contact. Lequel par défaut ?
+- [ ] **103.** Fente fermée jusqu'à 1 mm. Plus loin, l'application refuse et dit la distance.
+- [ ] **104.** Comblé, le joint forme un petit bourrelet d'au plus 1 mm autour du contact. Un coup de « Lisser » l'adoucit. Trop visible ?
+- [ ] **105.** Une pièce unie ou soustraite se reprend par sa croix, tant qu'on n'a pas sculpté. Prendre un pinceau fond les pièces ensemble (Cmd+Z les sépare de nouveau).
+- [ ] **106.** Couper garde un côté ; « Garder les deux » fait de l'autre moitié un objet à part.
+- [ ] **107.** Formes : un clic les pose, sur une surface ou dans le vide ; on tape ensuite les dimensions. Dimensions de départ : cylindre 5 × 20 mm, bloc 20 × 20 × 10 mm, sphère 10 mm.
+- [ ] **108.** « Socle sous la pièce » : un bloc plat de 5 mm, le bas de l'écran est le bas du socle. Il reste séparé jusqu'à « Unir ».
+- [ ] **109.** Zone : pousser ou creuser d'une distance, ou en faire une coque (jeu 0,10 mm, épaisseur 3 mm).
+- [ ] **110.** Un STL aux faces à l'envers est remis à l'endroit au premier outil.
+- [ ] **111.** « Alléger » enlève des triangles sans bouger la surface de plus de 0,02 mm.
+- [ ] **112.** Une surface ouverte quelconque peut être fermée sur un socle, pas seulement une empreinte. Pas essayé dans la fenêtre.
+- [ ] **113.** La fenêtre des mouvements se prend n'importe où et suit la souris. Elle reste dans la vue 3D et garde sa place d'une séance à l'autre. Double-clic : retour en bas à droite.
+- [ ] **114.** Tirer un coin agrandit ou réduit tout, texte compris. Elle ne paraît toujours que pendant un mouvement non verrouillé.

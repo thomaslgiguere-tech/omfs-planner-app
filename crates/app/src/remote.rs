@@ -150,6 +150,8 @@ impl App {
             Some("bar") => { self.stop_brush(); self.tool = Tool::Bar(None); }
             Some("female") => { self.stop_brush(); self.tool = Tool::Female(None); }
             Some("arm") => { self.stop_brush(); self.tool = Tool::Arm(self.active == crate::app::Section::Model); }
+            Some("with") => { self.stop_brush(); self.tool = Tool::With; }
+            Some(k @ ("cylinder" | "block" | "ball")) => { use plan::studio::Shaped::*; self.stop_brush(); self.tool = Tool::Form(match k { "cylinder" => Cylinder, "block" => Block, _ => Ball }); }
             Some("rest") => { self.stop_brush(); self.tool = Tool::Rest; }
             _ => {}
         }

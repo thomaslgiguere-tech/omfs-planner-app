@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 /// What marks the steps made here, among the others of a part.
 pub const OWN: &str = "atelier";
-const LEVEL: f32 = 0.5;
+pub const LEVEL: f32 = 0.5;
 const CRUMB: f64 = 5.0; // mm²: a stray touch of the brush is not a guide
 
 choices! { pub enum Use { Fixation = "Trou de fixation", Irrigation = "Trou d'irrigation" } }
@@ -442,7 +442,7 @@ pub fn add_trim(case: &mut Case, part: Id, a: DVec3, b: DVec3, view: DVec3) -> R
     sync(case);
     Ok("Coupe plane".into())
 }
-fn behind(t: &Trim) -> Mesh {
+pub fn behind(t: &Trim) -> Mesh {
     let (u, v) = t.normal.any_orthonormal_pair();
     let half = TRIM_BOX_SIZE / 2.0;
     shapes::slab(t.point + t.normal * (t.shift + half), [u, v, u.cross(v)], DVec3::splat(TRIM_BOX_SIZE))

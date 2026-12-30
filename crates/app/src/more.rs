@@ -15,6 +15,7 @@ pub struct Ui {
     pub bite: crate::bite::Ui,
     pub splint: crate::splints::Ui,
     pub shop: crate::workshop::Ui,
+    pub studio: crate::studio::Ui,
     pub begin: crate::begin::Ui,
     pub print: crate::print::Ui,
     /// The model whose settings changed: made again when the hand lets go.
@@ -30,6 +31,7 @@ pub fn decor(app: &App, d: &mut Decor) {
     crate::bite::decor(app, d);
     crate::splints::decor(app, d);
     crate::workshop::decor(app, d);
+    crate::studio::decor(app, d);
     crate::models::decor(app, d);
     let case = app.case();
     if app.active == Section::Registration {
@@ -58,6 +60,7 @@ pub fn panels(app: &mut App, ui: &mut Panel) {
     section(app, ui, Section::Model, "Création de modèle", crate::models::panel);
     section(app, ui, Section::Text, "Texte (gravure ou relief)", crate::splints::text);
     section(app, ui, Section::Guide, "Mode création (guide)", crate::workshop::panel);
+    section(app, ui, Section::Create, "Mode création", crate::studio::panel);
     section(app, ui, Section::Print, "Imprimer", crate::print::pick);
 }
 
