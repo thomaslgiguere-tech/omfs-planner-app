@@ -212,8 +212,8 @@ L'étape 1 passe avant tout le reste : elle dit si Rust tient. Pas de calendrier
 - **Décidé : libre, en GPL 3 ou ultérieure**, comme l'add-on. On peut donc reprendre du code de Blender, et du code MIT ou
   Apache 2.0 (dont celui des Craft), en citant la source.
 - PrusaSlicer et UVtools sont en AGPL : les garder comme programmes séparés.
-- DentalSegmentator (poids) : CC BY 4.0, à citer. Code ALI-CBCT : licence de type BSD de 3D Slicer. Poids ALI-CBCT et
-  AMASSS : à vérifier.
+- DentalSegmentator (poids) : CC BY 4.0, à citer. ALI-CBCT et AMASSS ne sont plus
+  utilisés (2026-12-29).
 
 ### Réglementation
 

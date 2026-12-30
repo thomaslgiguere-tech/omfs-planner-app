@@ -445,6 +445,27 @@ pub const VOL_FUSION_MARGIN: f64 = 25.0;
 pub const VOL_FUSION_TAKEN: f64 = 0.05;
 /// s, the mandible redrawn from the CBCT (30-70 s on the M5 Pro)
 pub const VOL_FUSION_TIMEOUT: usize = 900;
+/// mm between two samples of the skin and airway by Hounsfield units
+pub const TISSUE_STEP: f64 = 0.6;
+/// mm: an opening narrower than twice this is plugged by the skin (nostril, lips, ear)
+pub const TISSUE_PLUG: f64 = 5.0;
+/// mm the skin still goes into such an opening
+pub const TISSUE_FOLD: f64 = 2.5;
+/// mm: half the thickness under which something is not the patient (chin rest)
+pub const TISSUE_SHEET: f64 = 1.5;
+/// mm: cracks of the skin narrower than twice this are closed over
+pub const TISSUE_CRACK: f64 = 1.5;
+/// mm: the pharynx stops where the air is narrower than twice this (nose, mouth), and this much further
+pub const TISSUE_NECK: f64 = 2.5;
+pub const TISSUE_REACH: f64 = 1.2;
+/// mm: the widest airway cut by the bottom of the field of view
+pub const TISSUE_FLOOR: f64 = 45.0;
+/// mm: the pharynx is this close to the middle of the head
+pub const TISSUE_MIDDLE: f64 = 18.0;
+/// mm³: smaller pieces of air or skin are left out
+pub const TISSUE_LEAST: f64 = 1000.0;
+pub const TISSUE_SMOOTH_SKIN: usize = 10;
+pub const TISSUE_SMOOTH_AIRWAY: usize = 4;
 /// mm between the grid lines of the Le Fort I cut surface
 pub const ORTHO_LEFORT_SPACING: f64 = 1.5;
 /// mm the Le Fort I's posterior stop goes down from the cut plane (past the tuberosities)

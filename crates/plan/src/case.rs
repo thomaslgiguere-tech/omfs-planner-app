@@ -146,6 +146,8 @@ record! {
         pub seg: Option<crate::seg::Seg> = None,
         /// The mandible redrawn from the CBCT, and what it was before.
         pub fit: Option<crate::fit::Fit> = None,
+        /// The skin and the airway taken from the CBCT.
+        pub tissue: Option<crate::tissue::Tissue> = None,
         pub landmarks: BTreeMap<String, Landmark> = BTreeMap::new(),
         /// Axes of the clinical frame: columns left, posterior, up; origin at nasion.
         pub frame: Option<DAffine3> = None,

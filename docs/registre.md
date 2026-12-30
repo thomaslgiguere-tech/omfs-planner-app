@@ -112,7 +112,8 @@ Les points à confirmer sont dans `journal.md`.
 | Mandibule du plan (même un STL) ajustée au CBCT : la sienne reste près des dents, ailleurs le bord de l'os du CBCT ; ses coupes sont refaites | Simplifié | 5 | `mandible_fusion.py`, `mandible_hu.py` | à essayer |
 | Corrections de la segmentation, seuil HU | Identique | 5 | `volume_scene.py` | à essayer |
 | Mandibule IA + Hounsfield | Identique | 5 | `mandible_fusion.py` | à essayer |
-| Peau et voies aériennes IA | Identique | 5 | `anatomy.py` | à essayer |
+| Peau et voies aériennes par unités Hounsfield | Remplacé | 5 | Demande du chirurgien (2026-12-29) | à essayer |
+| Peau et voies aériennes par IA | Écarté | 5 | `anatomy.py` ; retiré à la demande du chirurgien (2026-12-29) | écarté |
 | IA sous Windows | Remplacé | 5 | Installateur actuel : Apple Silicon | à planifier |
 | Plateau, supports, contrôles, .goo | Simplifié | 7 | `print_scene.py`, `print_chain.py`, `print_profiles.py` | à essayer |
 | Installation et mises à jour | Remplacé | 8 | `installation.py` | à planifier ; voir plan.md, section 13 |

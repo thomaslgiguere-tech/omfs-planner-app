@@ -6,7 +6,7 @@ use crate::widgets::*;
 use eframe::egui::{self, Ui as Panel};
 use kernel::glam::DVec3;
 use plan::case::{Id, Role, Shape};
-use plan::{fit, seg};
+use plan::{fit, seg, tissue};
 use services::ai::{self, End, Run, Work};
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,6 @@ pub struct Ui {
     /// The CBCT as files: the programs read it themselves.
     pub cbct: Option<PathBuf>,
     precise: bool,
-    skin: bool,
     queue: Vec<Work>,
     run: Option<Run>,
     failed: Option<String>,
@@ -32,7 +31,7 @@ pub struct Ui {
     /// What a mandible is being computed for.
     sent: Option<Sent>,
 }
-impl Default for Ui { fn default() -> Self { Self { cbct: None, precise: true, skin: true, queue: vec![], run: None, failed: None, target: Some(seg::MANDIBLE), own: false, remake: false, after: false, was: false, sent: None } } }
+impl Default for Ui { fn default() -> Self { Self { cbct: None, precise: true, queue: vec![], run: None, failed: None, target: Some(seg::MANDIBLE), own: false, remake: false, after: false, was: false, sent: None } } }
 
 fn time(s: f64) -> String { let s = s.max(0.0) as u64; if s >= 60 { format!("{} min {:02} s", s / 60, s % 60) } else { format!("{s} s") } }
 
@@ -52,7 +51,6 @@ pub fn before_frame(app: &mut App) {
                         // Straight into the view when there is nothing to disturb.
                         if app.case().of_role(Role::Bone).next().is_none() && app.job.is_none() { open(app, file); } else { app.say("Segmentation prête : « Ouvrir » dans Nouveau cas"); }
                     }
-                    w => app.say(format!("{} : prêt, dans Nouveau cas", w.label())),
                 },
             }
         }
@@ -126,7 +124,7 @@ fn take_mandible(app: &mut App, file: &Path, said: &str) {
 }
 
 /// In « Nouveau cas », under the choice of files.
-pub fn new_case(app: &mut App, ui: &mut Panel) { segmentation(app, ui); hounsfield(app, ui); }
+pub fn new_case(app: &mut App, ui: &mut Panel) { segmentation(app, ui); by_gray(app, ui); hounsfield(app, ui); }
 fn segmentation(app: &mut App, ui: &mut Panel) {
     let cbct = app.ui.more.begin.cbct.clone();
     if cbct.is_none() && app.case().scan.is_none() { return; }
@@ -135,20 +133,16 @@ fn segmentation(app: &mut App, ui: &mut Panel) {
         let Some(cbct) = cbct else {
             help(ui, "Où est ce CBCT sur l'ordinateur ? Les programmes d'IA le lisent eux-mêmes.");
             if ui.button("Dossier du CBCT…").clicked() { app.choose("Dossier du CBCT", services::system::Ask::Folder, &[], |a, f| a.ui.more.begin.cbct = f.into_iter().next()); }
-            gray(app, ui);
             return;
         };
         ui.horizontal(|ui| {
             help(ui, format!("CBCT : {}", cbct.file_name().unwrap_or_default().to_string_lossy()));
             if ui.small_button("Changer…").clicked() { app.choose("Dossier du CBCT", services::system::Ask::Folder, &[], |a, f| a.ui.more.begin.cbct = f.into_iter().next()); }
         });
-        let (map, skin, air) = (ai::found(&cbct, ai::PROBABILITIES), ai::found(&cbct, ai::SKIN), ai::found(&cbct, ai::AIRWAY));
+        let map = ai::found(&cbct, ai::PROBABILITIES);
         let free = app.job.is_none();
         // What is already there is taken, not computed again.
         if let Some(f) = &map { ui.horizontal(|ui| { sign(ui, Some(true)); ui.label("Segmentation"); if ui.add_enabled(free, plan_button("Ouvrir")).on_hover_text("Ses surfaces, à vérifier et à corriger").clicked() { open(app, f.clone()); } }); }
-        let surfaces: Vec<PathBuf> = [&skin, &air].into_iter().flatten().cloned().collect();
-        if !surfaces.is_empty() { ui.horizontal(|ui| { sign(ui, Some(true)); ui.label("Peau et voies aériennes"); if ui.add_enabled(free, plan_button("Importer")).clicked() { app.run("Importer", services::import::everything(surfaces)); } }); }
-
         // The mandible has its own box, just below.
         if let Some(r) = app.ui.more.begin.run.as_ref().filter(|r| !matches!(r.work, Work::Mandible(_))) {
             let mut t = format!("{} · {}", r.work.label(), time(r.started.elapsed().as_secs_f64()));
@@ -171,15 +165,7 @@ fn segmentation(app: &mut App, ui: &mut Panel) {
                 None => { ui.horizontal(|ui| { let b = &mut app.ui.more.begin.precise; ui.selectable_value(b, true, "Précis (20 à 30 min)"); ui.selectable_value(b, false, "Rapide (3 à 5 min)"); }); todo.push(Work::Segmentation); }
             }
         }
-        if skin.is_none() && air.is_none() {
-            let why = ai::problem(Work::Anatomy);
-            let on = &mut app.ui.more.begin.skin;
-            let r = ui.add_enabled(why.is_none(), egui::Checkbox::new(on, "Peau et voies aériennes par IA"));
-            if *on && why.is_none() { todo.push(Work::Anatomy); }
-            if let Some(e) = why { r.on_disabled_hover_text(e); }
-        }
         if !todo.is_empty() && big(ui, "Démarrer").on_hover_text("En arrière-plan : on peut continuer à travailler. Rien ne quitte l'ordinateur ; les résultats sont écrits à côté du CBCT").clicked() { for w in todo { ask(app, w); } }
-        gray(app, ui);
     });
 }
 
@@ -227,11 +213,28 @@ fn hounsfield(app: &mut App, ui: &mut Panel) {
     });
 }
 
-fn gray(app: &mut App, ui: &mut Panel) {
-    if app.case().scan.is_none() || app.case().seg.is_some() { return; }
-    if ui.add_enabled(app.job.is_none(), egui::Button::new("Trier par unités Hounsfield")).on_hover_text("Sans IA : un seul solide, ce qui est plus dense que le seuil").clicked() {
-        app.run("Trier par unités Hounsfield", Box::new(|c, p| { p.say("Seuil"); let s = seg::from_gray(c)?; seg::open(c, s, p) }));
-    }
+/// Without AI, by the CBCT's gray values alone: the bone, the skin and the airway.
+fn by_gray(app: &mut App, ui: &mut Panel) {
+    if app.case().scan.is_none() { return; }
+    boxed(ui, "Par unités Hounsfield, sans IA", |ui| {
+        let (free, hu) = (app.job.is_none(), app.case().tissue.as_ref().map(|t| t.hu));
+        ui.horizontal(|ui| {
+            if ui.add_enabled(free && app.case().seg.is_none(), egui::Button::new("Os")).on_hover_text("Un seul solide : ce qui est plus dense que le seuil").clicked() {
+                app.run("Os par unités Hounsfield", Box::new(|c, p| { p.say("Seuil"); let s = seg::from_gray(c)?; seg::open(c, s, p) }));
+            }
+            if hu.is_none() && ui.add_enabled(free, egui::Button::new("Peau et voies aériennes")).on_hover_text("La peau du visage et le pharynx, sans l'air du nez ni de la bouche. Remplace ceux déjà au plan").clicked() { app.run("Peau et voies aériennes", Box::new(|c, p| tissue::make(c, None, p).map(comma))); }
+        });
+        if hu.is_none() { return; }
+        let volume = tissue::airway(app.case()).map(|o| o.mesh.volume() / 1000.0);
+        for (o, t) in [(plan::soft::skin(app.case()), "Peau".to_string()), (tissue::airway(app.case()), volume.map_or(String::new(), |v| comma(format!("Voies aériennes : {v:.1} cm³"))))].into_iter().filter_map(|(o, t)| Some(((o?.id, o?.visible), t))).collect::<Vec<_>>() {
+            ui.horizontal(|ui| { if eye(ui, o.1).clicked() { app.now("Montrer ou cacher", |c| { c.get_mut(o.0).unwrap().visible = !o.1; Ok(()) }); } ui.label(t); });
+        }
+        app.number(ui, "Seuil air / tissus", unit(-1000.0, 1000.0, " HU"), |c| c.tissue.as_ref().map_or(0.0, |t| t.hu), |c, v| if let Some(t) = &mut c.tissue { t.hu = v; });
+        ui.horizontal(|ui| {
+            if ui.add_enabled(free, egui::Button::new("Recalculer")).on_hover_text("Peau et voies aériennes, avec ce seuil").clicked() { app.run("Peau et voies aériennes", Box::new(move |c, p| tissue::make(c, hu, p).map(comma))); }
+            if ui.add_enabled(free, egui::Button::new("Seuil automatique")).on_hover_text("Le milieu entre l'air et les tissus de ce CBCT").clicked() { app.run("Peau et voies aériennes", Box::new(|c, p| tissue::make(c, None, p).map(comma))); }
+        });
+    });
 }
 
 /// « Segmentation à vérifier »: there only while one is open.

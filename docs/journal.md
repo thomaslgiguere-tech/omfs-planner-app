@@ -93,3 +93,12 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **62.** Liste des repères : la canine 33 est gardée avec la 43. Est-ce la bonne liste ?
 - [ ] **63.** Un ancien cas garde les points retirés de la liste dans son fichier, mais ils ne sont plus affichés.
 - [ ] **64.** Dans une coupe, un point se voit à 1 mm ou moins de la coupe. Le glisser déplace aussi les deux autres coupes. Assez, ou le montrer de plus loin ?
+
+## J. Ressorts, peau et voies aériennes (2026-12-29)
+
+- [ ] **65.** Les ressorts 16-46 et 26-36 apparaissent seuls quand les deux points sont placés dans « Repères » et que les deux empreintes sont superposées au CBCT. Un point à plus de 2 mm de son empreinte ne fait pas de ressort.
+- [ ] **66.** Il faut trois ressorts pour asseoir : il en reste donc un à placer. Le ressort « Midline » pourrait venir de la même façon des points des milieux incisifs. Le veux-tu ?
+- [ ] **67.** Un ressort de molaire supprimé revient si on déplace un de ses points ou si on superpose de nouveau une empreinte.
+- [ ] **68.** « Peau et voies aériennes » : le seuil est trouvé dans l'image (-459 HU sur le cas d'essai) et se change ensuite.
+- [ ] **69.** Voies aériennes : le pharynx seulement, sans le nez, les sinus ni la bouche. Est-ce la bonne limite ?
+- [ ] **70.** Narines et bouche sont bouchées. Une partie de la mentonnière de l'appareil reste collée sous le menton, et les reflets du métal laissent de petites marques aux joues.
