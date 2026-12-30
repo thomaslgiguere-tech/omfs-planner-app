@@ -80,6 +80,8 @@ impl App {
     pub fn section_now(&self) -> Option<&Cut2> { self.decor.cache.section.as_ref().filter(|_| self.ui.section.on).map(|s| &*s.2) }
     pub fn map_now(&self) -> Option<&Result<Arc<analysis::Map>, String>> { self.decor.cache.map.as_ref().filter(|_| self.ui.map.is_some()).map(|m| &m.2) }
 
+    /// Only while they are being placed or read.
+    pub fn marks_shown(&self) -> bool { self.show.landmarks || matches!(self.active, Section::Landmarks | Section::Frame) || matches!(self.tool, Tool::Landmark(_)) }
     pub fn refresh_decor(&mut self) {
         let mut d = std::mem::take(&mut self.decor);
         d.clear();
@@ -88,9 +90,9 @@ impl App {
         let case = &self.editor.case;
         let s = self.active;
         // --- Landmarks: only while they are being placed or read.
-        let landmarks = self.show.landmarks || matches!(s, Section::Landmarks | Section::Frame) || matches!(self.tool, Tool::Landmark(_));
-        if landmarks {
-            for (id, l) in &case.landmarks {
+        if self.marks_shown() {
+            // One of a former list (an old case) is kept in the file, not shown.
+            for (id, l) in case.landmarks.iter().filter(|l| plan::landmarks::kind(l.0).is_some()) {
                 let color = if l.ai { params::LANDMARK_AI_COLOUR } else { GREEN };
                 let label = if self.ui.names { plan::landmarks::name(id).to_string() } else { String::new() };
                 d.spot(Spot::Landmark(id.clone()), l.at, 1.1, color, label, matches!(s, Section::Landmarks | Section::Frame));

@@ -120,6 +120,9 @@ pub fn click_slice(app: &mut App, _plane: usize, at: kernel::glam::Vec3) {
     if let Tool::Landmark(id) = app.tool.clone() { place(app, id, at.as_dvec3(), None); }
 }
 
+/// Dragged inside a slice: it stays on that slice, no longer on a surface, and the two other slices follow.
+pub fn slide_mark(app: &mut App, id: &'static str, at: kernel::glam::Vec3) { app.slide("Déplacer un point", move |c| { let _ = landmarks::place(c, id, at.as_dvec3(), None); }); app.set_cursor(at); app.redraw(); }
+
 pub fn stop(app: &mut App) {
     if crate::workshop::back(app) { return app.redraw(); }
     app.tool = match app.tool { Tool::Measure(Some(_)) => Tool::Measure(None), _ => Tool::None };
@@ -158,7 +161,7 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Text(_, Some(_)) => "Texte : cliquez où il finit   ·   Retour : reprendre".into(),
         Tool::Cuts => "Cliquez les traits à faire entre les dents (orange : choisi)   ·   Entrée ou Échap : terminer".into(),
         Tool::Spring(key) => { let first = occlusion::starts(c, key); let t = match (key.as_str(), first) { ("ML", true) => "entre les deux centrales du haut", ("ML", false) => "entre les deux centrales du bas", ("CR" | "CL", true) => "la pointe de la canine du haut", ("CR" | "CL", false) => "l'embrasure canine-prémolaire du bas", (_, true) => "un point de l'arcade du haut", _ => "le point du bas qu'il doit rejoindre" }; format!("{} : cliquez {t}   ·   Échap : terminer", occlusion::label(key)) }
-        Tool::Landmark(id) => format!("{} — {}\nCliquez sur la surface, ou sur une coupe   ·   Échap : terminer", landmarks::name(id), landmarks::kind(id)?.help),
+        Tool::Landmark(id) => format!("{} — {}\nCliquez sur la surface, ou dans une coupe à gauche (molette : défiler)   ·   Échap : terminer", landmarks::name(id), landmarks::kind(id)?.help),
         Tool::Measure(None) => "Mesurer : cliquez le premier point   ·   Échap : terminer".into(),
         Tool::Measure(Some(_)) => "Mesurer : cliquez le deuxième point   ·   Échap : reprendre".into(),
         Tool::Cut(k) if k.split() && ortho::cut(c, *k).is_some_and(|c| c.vertical.len() < 2) => format!("{} : cliquez {} sur la corticale vestibulaire   ·   Échap : arrêter", k.label(), if ortho::cut(c, *k).unwrap().vertical.is_empty() { "le haut du trait vertical" } else { "le bas du trait vertical" }),

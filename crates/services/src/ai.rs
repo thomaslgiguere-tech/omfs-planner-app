@@ -7,17 +7,16 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
 pub const PROBABILITIES: &str = "_probabilites.nrrd";
-pub const LANDMARKS: &str = "_reperes_ia.json";
 pub const ANATOMY: &str = "_anatomie_ia.json";
 pub const SKIN: &str = "_peau.stl";
 pub const AIRWAY: &str = "_voies_aeriennes.stl";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Work { Segmentation, Landmarks, Anatomy, /// Threshold in HU; none: found in the image.
+pub enum Work { Segmentation, Anatomy, /// Threshold in HU; none: found in the image.
     Mandible(Option<f64>) }
 impl Work {
-    pub fn label(self) -> &'static str { match self { Work::Segmentation => "Segmentation", Work::Landmarks => "Repères IA", Work::Anatomy => "Peau et voies aériennes", Work::Mandible(_) => "Mandibule ajustée au CBCT" } }
-    fn suffix(self) -> &'static str { match self { Work::Segmentation => PROBABILITIES, Work::Landmarks => LANDMARKS, Work::Anatomy => ANATOMY, Work::Mandible(_) => "" } }
+    pub fn label(self) -> &'static str { match self { Work::Segmentation => "Segmentation", Work::Anatomy => "Peau et voies aériennes", Work::Mandible(_) => "Mandibule ajustée au CBCT" } }
+    fn suffix(self) -> &'static str { match self { Work::Segmentation => PROBABILITIES, Work::Anatomy => ANATOMY, Work::Mandible(_) => "" } }
 }
 
 /// Where the programs are: chosen by the user, else the usual places.
@@ -32,7 +31,7 @@ fn python(folder: &Path) -> Option<PathBuf> { [".venv/bin/python", ".venv/Script
 pub fn problem(w: Work) -> Option<String> {
     let Some(f) = folder() else { return Some("Programme de segmentation introuvable".into()) };
     if python(&f).is_none() { return Some("L'environnement de segmentation n'est pas installé".into()); }
-    let models = match w { Work::Segmentation => "model/Dataset111_453CT", Work::Landmarks => "model/ALI", Work::Anatomy => "model/AMASSS", Work::Mandible(_) => return None };
+    let models = match w { Work::Segmentation => "model/Dataset111_453CT", Work::Anatomy => "model/AMASSS", Work::Mandible(_) => return None };
     (!f.join(models).is_dir()).then(|| format!("{} : modèle non installé", w.label()))
 }
 
@@ -62,16 +61,16 @@ pub fn start(w: Work, cbct: Option<&Path>, precise: bool, voxels: Option<Voxels>
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let own = std::env::temp_dir().join(format!("omfs-ia-{}-{}", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(&own).map_err(|e| e.to_string())?;
+    let log = own.join("journal.txt");
     let image = own.join("cbct.nrrd");
     let cbct = cbct.unwrap_or(&image);
-    let log = own.join("journal.txt");
     let result = if let Work::Mandible(_) = w { own.join("mandibule.nrrd") } else { beside(cbct, w.suffix()) };
     let out = result.parent().unwrap_or(Path::new("."));
     let mut c = Command::new(python(&f).unwrap());
-    c.arg(f.join(match w { Work::Segmentation => "segment.py", Work::Landmarks => "landmarks_ai.py", Work::Anatomy => "anatomy_ai.py", Work::Mandible(_) => "mandible_hu.py" }));
+    c.arg(f.join(match w { Work::Segmentation => "segment.py", Work::Anatomy => "anatomy_ai.py", Work::Mandible(_) => "mandible_hu.py" }));
     match w {
         Work::Segmentation => { c.args(["--sans-ouvrir", "--progres"]); if !precise { c.arg("--rapide"); } c.arg("--sortie").arg(out).arg(cbct); }
-        Work::Landmarks | Work::Anatomy => { c.arg("--sortie").arg(out).args(["--device", if cfg!(target_os = "macos") { "mps" } else { "cpu" }]).arg(cbct); }
+        Work::Anatomy => { c.arg("--sortie").arg(out).args(["--device", if cfg!(target_os = "macos") { "mps" } else { "cpu" }]).arg(cbct); }
         Work::Mandible(hu) => {
             let given = own.join("ia.nrrd");
             c.arg(cbct).arg(&given).arg("--sortie").arg(&result);
@@ -129,7 +128,6 @@ mod tests {
         std::fs::create_dir_all(d.join("CBCT/a/b")).unwrap();
         std::fs::write(d.join("CBCT_probabilites.nrrd"), "x").unwrap();
         assert_eq!(found(&d.join("CBCT/a/b"), PROBABILITIES), Some(d.join("CBCT_probabilites.nrrd")));
-        assert_eq!(beside(&d.join("CBCT"), LANDMARKS), d.join("CBCT_reperes_ia.json"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

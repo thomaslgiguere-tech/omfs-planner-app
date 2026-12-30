@@ -27,6 +27,9 @@ const DIAL: (f32, f32) = (35.0, 200.0);
 /// F or Shift + F: the mouse sets the size or the strength around a fixed centre.
 pub struct Dial { centre: Vec2, before: f32, strength: bool }
 
+/// mm: a slice shows the landmarks this close to it.
+const SLICE_MARK: f32 = 1.0;
+
 #[derive(Clone)]
 pub enum Drag {
     Press { from: Vec2, shift: bool },
@@ -37,6 +40,8 @@ pub enum Drag {
     /// A placed point sliding on the surfaces.
     Spot(Spot),
     Cross(usize),
+    /// A landmark sliding in a slice.
+    SliceMark(usize, &'static str),
     Window,
     Scroll(usize, f32),
     SlicePan(usize),
@@ -243,6 +248,16 @@ impl App {
         let n = right.cross(up);
         p - n * p.dot(n) + n * self.cursor.dot(n) // stay exactly on the slice
     }
+
+    /// Landmarks this slice passes by, while they are shown: which, and where on the pane.
+    fn slice_marks(&self, k: usize) -> impl Iterator<Item = (&'static str, bool, Vec2)> + '_ {
+        let (right, up) = Plane::ALL[k].axes();
+        let n = right.cross(up);
+        let on = self.marks_shown();
+        self.case().landmarks.iter().filter(move |(_, l)| on && (l.at.as_vec3() - self.cursor).dot(n).abs() <= SLICE_MARK)
+            .filter_map(move |(id, l)| Some((plan::landmarks::kind(id)?.id, l.ai, self.slice_pixel(k, l.at.as_vec3()))))
+    }
+    fn mark_at(&self, k: usize, p: Vec2) -> Option<&'static str> { self.slice_marks(k).map(|(id, _, q)| (q.distance(p), id)).filter(|x| x.0 < 9.0).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1) }
 
     pub fn slice_pixel(&self, k: usize, w: Vec3) -> Vec2 {
         let (right, up) = Plane::ALL[k].axes();
@@ -554,6 +569,7 @@ impl App {
             if button == B::Primary && self.tool.takes_slices() { let at = self.slice_point(k, p); tools::click_slice(self, k, at); return; }
             self.drag = match (button, &self.drag) {
                 (B::Primary, Some(Drag::Window)) | (B::Secondary, Some(Drag::Cross(_))) => Some(Drag::Scroll(k, 0.0)),
+                (B::Primary, _) if self.mark_at(k, p).is_some() && self.job.is_none() => self.mark_at(k, p).map(|m| Drag::SliceMark(k, m)),
                 (B::Primary, _) => { self.set_cursor(self.slice_point(k, p)); Some(Drag::Cross(k)) }
                 (B::Secondary, _) => Some(Drag::Window),
                 (B::Middle, _) => Some(Drag::SlicePan(k)),
@@ -572,7 +588,7 @@ impl App {
                 }
                 Some(Drag::Lasso(l)) => crate::workshop::lasso(self, &l, !self.mods.ctrl),
                 Some(Drag::Line(from)) => { let to = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min)); crate::workshop::cut_along(self, from, to); }
-                Some(Drag::Spot(_)) => { self.editor.release(); self.redraw(); }
+                Some(Drag::Spot(_) | Drag::SliceMark(..)) => { self.editor.release(); self.redraw(); }
                 Some(Drag::Press { from, shift }) => {
                     if self.brush == Some(Brush::Mask) && self.ui.more.shop.pick == Pick::Facet {
                         let ray = self.cam.ray(from, self.view_size());
@@ -616,6 +632,7 @@ impl App {
             Some(Drag::Pan) => { self.cam = self.cam.panned(delta, size); self.panes[3].dirty = true; }
             Some(Drag::Dolly) => { self.cam = self.cam.zoomed((-delta.y * 0.006).exp()); self.panes[3].dirty = true; }
             Some(Drag::Cross(k)) => { let q = at - v(self.panes[k].rect.unwrap().min); self.set_cursor(self.slice_point(k, q)); }
+            Some(Drag::SliceMark(k, id)) => { let at = self.slice_point(k, at - v(self.panes[k].rect.unwrap().min)); tools::slide_mark(self, id, at); }
             Some(Drag::Window) => {
                 let s = self.window.0.max(50.0) / 300.0;
                 self.window = ((self.window.0 + delta.x * s).max(1.0), self.window.1 + delta.y * s);
@@ -796,6 +813,16 @@ impl App {
         let c = r.min + egui::Vec2::from(self.slice_pixel(k, self.cursor).to_array());
         let line = Stroke::new(1.0, Color32::from_rgba_unmultiplied(80, 200, 255, 130));
         for (a, b) in [(pos2(r.left(), c.y), pos2(c.x - 9.0, c.y)), (pos2(c.x + 9.0, c.y), pos2(r.right(), c.y)), (pos2(c.x, r.top()), pos2(c.x, c.y - 9.0)), (pos2(c.x, c.y + 9.0), pos2(c.x, r.bottom()))] { paint.line_segment([a, b], line); }
+        let mouse = self.pointer - v(r.min);
+        for (id, ai, q) in self.slice_marks(k) {
+            let at = r.min + egui::Vec2::from(q.to_array());
+            let hot = q.distance(mouse) < 9.0;
+            let color = if ai { Color32::from_rgb(255, 115, 0) } else { Color32::from_rgb(70, 230, 90) };
+            paint.circle_stroke(at, 4.5, Stroke::new(3.5, Color32::from_black_alpha(160)));
+            paint.circle_stroke(at, 4.5, Stroke::new(1.8, color));
+            if hot || self.ui.names { text(at + vec2(8.0, 0.0), Align2::LEFT_CENTER, plan::landmarks::name(id).into(), color); }
+        }
+        if let Tool::Landmark(id) = self.tool && self.pane_at(self.pointer.to_array().into()) == Some(k) { text(r.min + egui::Vec2::from(mouse.to_array()) + vec2(12.0, 12.0), Align2::LEFT_TOP, plan::landmarks::name(id).into(), Color32::from_rgb(255, 235, 120)); }
         let l = plane.letters();
         for (at, a, s) in [(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, l[0]), (r.right_center() - vec2(5.0, 0.0), Align2::RIGHT_CENTER, l[1]), (r.center_bottom() - vec2(0.0, 4.0), Align2::CENTER_BOTTOM, l[2]), (r.center_top() + vec2(0.0, 4.0), Align2::CENTER_TOP, l[3])] { text(at, a, s.into(), Color32::from_rgb(255, 210, 90)); }
         if let Some(vol) = &self.case().scan {

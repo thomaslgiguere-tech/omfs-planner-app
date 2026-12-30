@@ -56,7 +56,11 @@ Les points à confirmer sont dans `journal.md`.
 |---|---|---|---|---|
 | Recalage des empreintes, position zéro | Identique | 3 | `registration.py` | à essayer |
 | Couronnes de l'empreinte sur les dents CBCT | Identique | 3 | `crown_fusion.py` | à essayer |
-| Repères céphalométriques | Identique | 3 | `landmarks.py`, `point_balls.py` | à essayer |
+| Repères céphalométriques : liste du chirurgien (2026-12-29), placés à la main | Simplifié | 3 | `landmarks.py`, `point_balls.py` | à essayer |
+| Placer, voir et glisser un repère dans une coupe | Identique | 3 | Demande du chirurgien (2026-12-29) | à essayer |
+| Importer des repères (JSON) ; repères par IA | Écarté | 3 | Demande du chirurgien (2026-12-29) : mal placés | écarté |
+| Ressorts d'occlusion créés à partir des cuspides 16, 26 et des fosses 46, 36 | Simplifié | 6 | Demande du chirurgien (2026-12-29) | à planifier |
+| Seuils et lissages par défaut de la segmentation : 20, 43, 40, 40 % ; dents lissées à 10 | Remplacé | 5 | Demande du chirurgien (2026-12-29) | à essayer |
 | Repère clinique | Identique | 3 | `reference_frame.py` | à essayer |
 | Ostéotomie de génioplastie | Simplifié | 3 | `osteotomy.py`, `osteotomy_gizmos.py` | à essayer |
 | Mouvement du segment, 6 degrés | Identique | 3 | `movement.py` | à essayer |
@@ -105,9 +109,10 @@ Les points à confirmer sont dans `journal.md`.
 | Trois coupes, fenêtre et niveau | Identique | 5 | `slice_core.py` à porter, `slice_viewer.py` à refaire | à essayer |
 | Radiographies montrées ou cachées dans la vue 3D | Identique | 5 | Demande du chirurgien (2026-12-28) | à essayer |
 | Segmentation IA, file d'attente | Simplifié | 5 | Absorbe Segmentator (Mac seulement) | à essayer |
+| Mandibule du plan (même un STL) ajustée au CBCT : la sienne reste près des dents, ailleurs le bord de l'os du CBCT ; ses coupes sont refaites | Simplifié | 5 | `mandible_fusion.py`, `mandible_hu.py` | à essayer |
 | Corrections de la segmentation, seuil HU | Identique | 5 | `volume_scene.py` | à essayer |
 | Mandibule IA + Hounsfield | Identique | 5 | `mandible_fusion.py` | à essayer |
-| Repères, peau et voies aériennes IA | Identique | 5 | `landmarks_ai.py`, `anatomy.py` | à essayer |
+| Peau et voies aériennes IA | Identique | 5 | `anatomy.py` | à essayer |
 | IA sous Windows | Remplacé | 5 | Installateur actuel : Apple Silicon | à planifier |
 | Plateau, supports, contrôles, .goo | Simplifié | 7 | `print_scene.py`, `print_chain.py`, `print_profiles.py` | à essayer |
 | Installation et mises à jour | Remplacé | 8 | `installation.py` | à planifier ; voir plan.md, section 13 |

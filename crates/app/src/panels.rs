@@ -40,7 +40,7 @@ impl Default for Ui {
 pub const MESHES: &[&str] = &["stl", "obj", "ply"];
 
 pub fn ask_files(app: &mut App) {
-    app.choose("Fichiers à ouvrir : cas, STL, CBCT, repères", services::system::Ask::Files, &[], |a, f| a.take_files(f));
+    app.choose("Fichiers à ouvrir : cas, STL, CBCT", services::system::Ask::Files, &[], |a, f| a.take_files(f));
 }
 fn ask_folder(app: &mut App) { app.choose("Dossier à importer (CBCT, STL)", services::system::Ask::Folder, &[], |a, f| a.take_files(f)); }
 
@@ -117,7 +117,7 @@ fn top(app: &mut App, ui: &mut Panel) {
     egui::Panel::top("barre").show(ui, |ui| ui.horizontal(|ui| {
         ui.add_space(4.0);
         let free = app.job.is_none();
-        if ui.add_enabled(free, egui::Button::new("Ouvrir…")).on_hover_text("Un cas enregistré, des STL, un CBCT, des repères (Cmd+O). On peut aussi les glisser dans la fenêtre").clicked() { ask_files(app); }
+        if ui.add_enabled(free, egui::Button::new("Ouvrir…")).on_hover_text("Un cas enregistré, des STL, un CBCT (Cmd+O). On peut aussi les glisser dans la fenêtre").clicked() { ask_files(app); }
         if ui.add_enabled(free, egui::Button::new("Enregistrer")).on_hover_text("Cmd+S").clicked() { app.save(false); }
         ui.separator();
         let sculpting = app.session.as_ref().map(|s| (!s.undo.is_empty(), !s.redo.is_empty()));
@@ -260,10 +260,10 @@ fn case_panel(app: &mut App, ui: &mut Panel) { section(app, ui, Section::Case, "
 fn new_case(app: &mut App, ui: &mut Panel) {
     let free = app.job.is_none();
     ui.add_enabled_ui(free, |ui| {
-        if big(ui, "Choisir des fichiers…").on_hover_text("STL, repères (JSON), cas enregistré (.omfs)").clicked() { ask_files(app); }
+        if big(ui, "Choisir des fichiers…").on_hover_text("STL, CBCT, cas enregistré (.omfs)").clicked() { ask_files(app); }
         if wide(ui, "Choisir un dossier (CBCT, STL)…").clicked() { ask_folder(app); }
     });
-    help(ui, "Ou glissez le tout dans la fenêtre : CBCT, os, dents, empreintes, peau, repères. Le rôle de chaque objet est deviné par son nom.");
+    help(ui, "Ou glissez le tout dans la fenêtre : CBCT, os, dents, empreintes, peau. Le rôle de chaque objet est deviné par son nom.");
     crate::begin::new_case(app, ui);
     let c = app.case();
     if c.objects.is_empty() && c.scan.is_none() { return; }
@@ -441,13 +441,13 @@ fn analyses(app: &mut App, ui: &mut Panel) {
 }
 
 fn landmarks_panel(app: &mut App, ui: &mut Panel) {
-    ui.horizontal(|ui| {
-        if ui.button("Importer (JSON)…").on_hover_text("Repères de l'IA ou de Slicer").clicked() { app.choose("Repères (JSON)", services::system::Ask::Files, &["json"], |a, f| a.take_files(f)); }
-        if ui.checkbox(&mut app.ui.names, "Noms").on_hover_text("Écrire le nom à côté de chaque point").changed() { app.redraw(); }
-    });
+    if ui.checkbox(&mut app.ui.names, "Noms").on_hover_text("Écrire le nom à côté de chaque point").changed() { app.redraw(); }
     let ai = app.case().landmarks.values().filter(|l| l.ai).count();
-    if ai > 0 { bad(ui, format!("{ai} repères proposés par l'IA, en orange : à vérifier")); }
-    help(ui, "Un point placé se corrige en le glissant sur la surface. « Placer » passe au suivant du groupe.");
+    if ai > 0 {
+        bad(ui, format!("{ai} repères proposés par l'IA, en orange : à vérifier"));
+        if ui.button("Retirer ceux de l'IA").on_hover_text("Ceux placés ou corrigés à la main restent").clicked() { app.now("Retirer les repères de l'IA", |c| { c.landmarks.retain(|_, l| !l.ai); Ok(()) }); }
+    }
+    help(ui, "« Placer », puis un clic sur la surface 3D ou dans une coupe ; le suivant du groupe s'enchaîne. Un point placé se corrige en le glissant, en 3D ou dans une coupe.");
     for (g, kinds) in landmarks::GROUPS {
         let done = kinds.iter().filter(|k| app.case().landmarks.contains_key(k.id)).count();
         folding(ui, g, egui::CollapsingHeader::new(format!("{g}   {done}/{}", kinds.len())).id_salt(g).default_open(done > 0 && done < kinds.len() || *g == landmarks::GROUPS[0].0), |h, ui| h.show(ui, |ui| for k in *kinds {

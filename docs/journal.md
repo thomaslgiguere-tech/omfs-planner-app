@@ -82,3 +82,14 @@ Tout ce qui n'est pas commenté reste comme c'est.
 
 - [ ] **55.** Un bouton bleu « Actualiser » apparaît en haut à droite quand une nouvelle version est prête. Rien d'autre ne bouge à l'écran.
 - [ ] **56.** « Modules » → « Actualiser toute seule » : éteint au départ. Allumé, elle s'actualise après 3 secondes sans y toucher. Le préfères-tu allumé ?
+
+## I. Mandibule, seuils et repères (2026-12-29)
+
+- [ ] **57.** « Nouveau cas » → « Ajuster la mandibule au CBCT » : l'os des branches et des condyles devient un peu plus épais, celui du corps bouge peu. Seuil de 370 HU, calculé sur le cas. Trop épais ou trop mince ? Change le seuil, puis « Recalculer ».
+- [ ] **58.** L'ajustement remplit aussi l'intérieur de l'os (moelle) : le volume monte d'environ 38,9 à 46,1 cm³ sur le cas d'essai, sans que l'extérieur grossisse d'autant.
+- [ ] **59.** Les repères, vis et guides déjà placés ne suivent pas l'ajustement : l'ajuster avant de planifier.
+- [ ] **60.** Seuils par défaut 20, 43, 40, 40 % et dents lissées à 10. À 20 %, le maxillaire du cas d'essai garde deux petits morceaux détachés (0,3 et 0,1 cm³), signalés en orange.
+- [ ] **61.** « Repères par IA » et l'import de repères sont retirés. J'ai compris que Rapide ou Précis reste pour la segmentation elle-même. Exact ?
+- [ ] **62.** Liste des repères : la canine 33 est gardée avec la 43. Est-ce la bonne liste ?
+- [ ] **63.** Un ancien cas garde les points retirés de la liste dans son fichier, mais ils ne sont plus affichés.
+- [ ] **64.** Dans une coupe, un point se voit à 1 mm ou moins de la coupe. Le glisser déplace aussi les deux autres coupes. Assez, ou le montrer de plus loin ?

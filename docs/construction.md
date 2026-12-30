@@ -207,7 +207,7 @@ Départ : des STL déjà segmentés. Tous les chiffres s'affichent en mots clini
 |---|---|---|---|---|---|
 | 3.1 | Superposer l'empreinte sur les dents du CBCT, voir l'erreur, canner la position zéro | Identique | `registration.py` | Superposition rigide, carte d'erreur | Déplacement connu retrouvé ; comme `test_registration` et `test_freeze_teeth_position` |
 | 3.2 | Donner aux dents du CBCT la vraie forme des couronnes | Identique | `crown_fusion.py` | Greffe des triangles de l'empreinte | Couronne identique, racine intacte, résultat fermé ; comme `test_fuse_cbct_crowns_onto_scan` |
-| 3.3 | Placer les repères, un clic après l'autre, et importer ceux de l'IA | Identique | `landmarks.py`, `point_balls.py` | Repères nommés, vert ou orange | Comme `test_place_landmark` ; un repère placé à la main n'est jamais remplacé |
+| 3.3 | Placer les repères, un clic après l'autre (ceux de l'IA : écartés le 2026-12-29) | Identique | `landmarks.py`, `point_balls.py` | Repères nommés, vert ou orange | Comme `test_place_landmark` ; un repère placé à la main n'est jamais remplacé |
 | 3.4 | Construire Francfort et le plan médian | Identique | `reference_frame.py` | Repère clinique | Comme `test_frame_follows_head_rotation` |
 | 3.5 | Placer la coupe, voir la distance au nerf et aux racines, couper | Simplifié | `osteotomy.py`, `osteotomy_gizmos.py` | Coupe, distances de sécurité | Volume du segment égal à celui de l'add-on ; distances à 0,01 mm |
 | 3.6 | Avancer, monter, tourner le segment, à la souris ou au clavier | Identique | `movement.py`, `movement_gizmos.py` | Six chiffres, pivot, poignées | Comme `test_segment_movement` et `test_movement_on_osteotomy_plane` ; « Retour préop » exact |
@@ -249,8 +249,9 @@ Ces morceaux sont moins détaillés exprès : on les précisera à la fin de l'�
 | 5.1 | Glisser un CBCT (dossier, fichier, export de l'hôpital) et le voir | Identique | `dicom_input.py` | Mêmes volumes et mêmes positions ; cas de `test_dicom_input.py` |
 | 5.2 | Parcourir les trois coupes, avec contours et repères, et y placer un repère | Identique | `slice_core.py`, `slice_viewer.py` | Sphères connues à un demi-voxel ; comme `test_slice_core.py` |
 | 5.3 | Régler le seuil, ranger ou supprimer un morceau, importer | Identique | `volume_scene.py`, `volume_ui.py` | Comme `test_volume_segmentation_workspace` |
-| 5.4 | Démarrer un cas : segmentation, repères, peau et voies aériennes en arrière-plan | Simplifié | `new_case.py`, `anatomy.py`, `landmarks_ai.py`, Segmentator | Mêmes fichiers que l'outil actuel ; fermer l'application n'arrête pas l'IA |
+| 5.4 | Démarrer un cas : segmentation, peau et voies aériennes en arrière-plan | Simplifié | `new_case.py`, `anatomy.py`, `landmarks_ai.py`, Segmentator | Mêmes fichiers que l'outil actuel ; fermer l'application n'arrête pas l'IA |
 | 5.5 | Obtenir la mandibule ajustée aux unités Hounsfield | Identique | `mandible_fusion.py`, `mandible_hu.py` | Comme `test_mandible_from_hounsfield` |
+| 5.5b | La même, à partir de n'importe quelle mandibule du plan (STL compris) | Simplifié | les mêmes | Loin des dents : 95 % de la surface à 0,1 mm de celle de l'add-on, et à 0,2 mm du bord de l'os dans le CBCT. À moins de 1 mm des dents : à 0,1 mm de l'originale. Dents, canal et CBCT inchangés. Annuler, « Revenir » et le fichier rendent l'originale exacte. Une coupe déjà faite est refaite avec ses mouvements. **Mesuré le 2026-12-29 (un cas, surface extérieure, 95 %)** : add-on 0,05 mm, atteint ; près des dents 0,11 mm, à peine dépassé ; CBCT 0,37 mm, **pas atteint** (corps 0,06, branche 0,42, condyles et coronoïdes 0,52 ; écart médian 0,02 à 0,06, contre 0,10 à 0,21 avant) |
 | 5.6 | Faire la même chose sous Windows | Remplacé | `install.py` | Un CBCT synthétique traité de bout en bout sur un PC |
 
 L'IA reste le programme Python actuel. Seul son installateur change pour Windows.

@@ -16,7 +16,6 @@ pub struct Ui {
     /// The CBCT as files: the programs read it themselves.
     pub cbct: Option<PathBuf>,
     precise: bool,
-    marks: bool,
     skin: bool,
     queue: Vec<Work>,
     run: Option<Run>,
@@ -33,7 +32,7 @@ pub struct Ui {
     /// What a mandible is being computed for.
     sent: Option<Sent>,
 }
-impl Default for Ui { fn default() -> Self { Self { cbct: None, precise: true, marks: true, skin: true, queue: vec![], run: None, failed: None, target: Some(seg::MANDIBLE), own: false, remake: false, after: false, was: false, sent: None } } }
+impl Default for Ui { fn default() -> Self { Self { cbct: None, precise: true, skin: true, queue: vec![], run: None, failed: None, target: Some(seg::MANDIBLE), own: false, remake: false, after: false, was: false, sent: None } } }
 
 fn time(s: f64) -> String { let s = s.max(0.0) as u64; if s >= 60 { format!("{} min {:02} s", s / 60, s % 60) } else { format!("{s} s") } }
 
@@ -143,11 +142,10 @@ fn segmentation(app: &mut App, ui: &mut Panel) {
             help(ui, format!("CBCT : {}", cbct.file_name().unwrap_or_default().to_string_lossy()));
             if ui.small_button("Changer…").clicked() { app.choose("Dossier du CBCT", services::system::Ask::Folder, &[], |a, f| a.ui.more.begin.cbct = f.into_iter().next()); }
         });
-        let (map, marks, skin, air) = (ai::found(&cbct, ai::PROBABILITIES), ai::found(&cbct, ai::LANDMARKS), ai::found(&cbct, ai::SKIN), ai::found(&cbct, ai::AIRWAY));
+        let (map, skin, air) = (ai::found(&cbct, ai::PROBABILITIES), ai::found(&cbct, ai::SKIN), ai::found(&cbct, ai::AIRWAY));
         let free = app.job.is_none();
         // What is already there is taken, not computed again.
         if let Some(f) = &map { ui.horizontal(|ui| { sign(ui, Some(true)); ui.label("Segmentation"); if ui.add_enabled(free, plan_button("Ouvrir")).on_hover_text("Ses surfaces, à vérifier et à corriger").clicked() { open(app, f.clone()); } }); }
-        if let Some(f) = &marks { ui.horizontal(|ui| { sign(ui, Some(true)); ui.label("Repères IA"); if ui.add_enabled(free, plan_button("Placer")).on_hover_text("En orange : à vérifier. Ceux placés à la main restent").clicked() { let f = f.clone(); app.run("Placer les repères IA", services::import::landmarks(f)); app.show.landmarks = true; } }); }
         let surfaces: Vec<PathBuf> = [&skin, &air].into_iter().flatten().cloned().collect();
         if !surfaces.is_empty() { ui.horizontal(|ui| { sign(ui, Some(true)); ui.label("Peau et voies aériennes"); if ui.add_enabled(free, plan_button("Importer")).clicked() { app.run("Importer", services::import::everything(surfaces)); } }); }
 
@@ -173,16 +171,18 @@ fn segmentation(app: &mut App, ui: &mut Panel) {
                 None => { ui.horizontal(|ui| { let b = &mut app.ui.more.begin.precise; ui.selectable_value(b, true, "Précis (20 à 30 min)"); ui.selectable_value(b, false, "Rapide (3 à 5 min)"); }); todo.push(Work::Segmentation); }
             }
         }
-        for (there, w, name) in [(marks.is_some(), Work::Landmarks, "Repères par IA"), (skin.is_some() || air.is_some(), Work::Anatomy, "Peau et voies aériennes par IA")] {
-            if there { continue; }
-            let why = ai::problem(w);
-            let on = if w == Work::Landmarks { &mut app.ui.more.begin.marks } else { &mut app.ui.more.begin.skin };
-            let r = ui.add_enabled(why.is_none(), egui::Checkbox::new(on, name));
-            if *on && why.is_none() { todo.push(w); }
+        if skin.is_none() && air.is_none() {
+            let why = ai::problem(Work::Anatomy);
+            let on = &mut app.ui.more.begin.skin;
+            let r = ui.add_enabled(why.is_none(), egui::Checkbox::new(on, "Peau et voies aériennes par IA"));
+            if *on && why.is_none() { todo.push(Work::Anatomy); }
             if let Some(e) = why { r.on_disabled_hover_text(e); }
         }
         if !todo.is_empty() && big(ui, "Démarrer").on_hover_text("En arrière-plan : on peut continuer à travailler. Rien ne quitte l'ordinateur ; les résultats sont écrits à côté du CBCT").clicked() { for w in todo { ask(app, w); } }
         gray(app, ui);
+    });
+}
+
 fn launch_fit(app: &mut App, hu: Option<f64>) {
     let Some((id, from)) = fit::start(app.case()) else { return };
     let case = app.case().clone();
@@ -224,9 +224,6 @@ fn hounsfield(app: &mut App, ui: &mut Panel) {
         });
         if let Some(f) = &done && f.guides.iter().any(|g| app.case().get(*g).is_some()) { bad(ui, "Un guide a été fait sur l'ancienne mandibule : refaites-le"); }
         if let Some(e) = app.ui.more.begin.failed.as_ref().filter(|e| e.starts_with(Work::Mandible(None).label())) { bad(ui, e.clone()); }
-    });
-}
-
     });
 }
 

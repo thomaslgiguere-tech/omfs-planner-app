@@ -1,7 +1,6 @@
 //! Files in: whatever is dropped on the window or chosen, in one step that can be undone.
 use kernel::{Mesh, Progress};
 use plan::case::{Action, Case, Role, Scan};
-use plan::json::Json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -86,7 +85,7 @@ fn volume(files: &[PathBuf], p: &Progress) -> Option<Result<kernel::volume::Volu
     Some(std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| kernel::volume::read_nrrd(&b)))
 }
 
-/// Surfaces, CBCT (DICOM or NRRD) and landmarks found in these files and folders.
+/// Surfaces and CBCT (DICOM or NRRD) found in these files and folders. Landmarks are only placed by hand.
 pub fn everything(paths: Vec<PathBuf>) -> Action {
     Box::new(move |case: &mut Case, p: &Progress| {
         let files = files_of(&paths);
@@ -111,30 +110,11 @@ pub fn everything(paths: Vec<PathBuf>) -> Action {
             if bones { problems.push("segmentation laissée de côté, les os sont déjà là en STL (Nouveau cas pour l'ouvrir)".into()); }
             else { p.say("Lecture de la segmentation"); match std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| plan::seg::read(&b)).and_then(|s| plan::seg::open(case, s, p)) { Ok(_) => said.push("segmentation à vérifier".into()), Err(e) => problems.push(e) } }
         }
-        // A backup left beside the landmarks, or the notes of another tool, are not landmarks.
-        let json: Vec<_> = others.iter().filter(|f| ext(f) == "json" && !stem(f).contains(".avant") && !stem(f).ends_with("_anatomie_ia")).collect();
-        for f in json {
-            let marks = std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| Json::parse(&t)).and_then(|j| plan::landmarks::import(case, &j));
-            match marks { Ok(n) => said.push(format!("{n} repères")), Err(e) => problems.push(format!("{} : {e}", stem(f))) }
-        }
         p.check()?;
-        if said.is_empty() { return Err(if problems.is_empty() { "Rien à importer : ni surface, ni CBCT, ni repères".into() } else { problems.join(" · ") }); }
+        if said.is_empty() { return Err(if problems.is_empty() { "Rien à importer : ni surface, ni CBCT".into() } else { problems.join(" · ") }); }
         let mut text = format!("Importé : {}", said.join(", "));
         if !problems.is_empty() { text += &format!(" · Pas lu : {}", problems.join(" · ")); }
         Ok(text)
-    })
-}
-
-/// Landmarks found by the AI, and a word if they do not sit on this bone.
-pub fn landmarks(path: PathBuf) -> Action {
-    Box::new(move |case: &mut Case, p: &Progress| {
-        p.say("Lecture des repères");
-        let j = Json::parse(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)?;
-        let n = plan::landmarks::import(case, &j)?;
-        let mut far: Vec<f64> = case.landmarks.values().filter(|l| l.ai).filter_map(|l| case.objects.iter().filter(|o| matches!(o.role, Role::Bone | Role::Teeth | Role::Segment) && !o.mesh.is_empty()).map(|o| o.nearest(l.at).0.distance(l.at)).min_by(f64::total_cmp)).collect();
-        far.sort_by(f64::total_cmp);
-        let middle = far.get(far.len() / 2).copied().unwrap_or(0.0);
-        Ok(if middle > plan::params::CASE_LANDMARKS_FAR { format!("{n} repères placés, mais à {middle:.0} mm de l'os : fichier d'un autre patient ?") } else { format!("{n} repères placés, en orange : à vérifier") })
     })
 }
 
