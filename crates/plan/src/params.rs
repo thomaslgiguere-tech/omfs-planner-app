@@ -797,3 +797,25 @@ pub const STEPS_HANDED_OVER: usize = 50;
 pub const REFRESH_LIMIT_S: u64 = 60;
 /// s without touching anything before the window refreshes by itself, when that is asked for
 pub const REFRESH_IDLE_S: u64 = 3;
+/// height above the line where the two objects are blended
+pub const SWAP_TRANSITION: f64 = 3.0;
+/// 0 to 1: how much the donor's base takes the section of the receiver
+pub const SWAP_NECK: f64 = 1.0;
+/// 0 to 1: how much the donor takes the overall shape of the part it replaces
+pub const SWAP_SHAPE: f64 = 0.0;
+/// factor on the smoothing of the seam
+pub const SWAP_SOFTNESS: f64 = 1.0;
+/// fineness of the new part
+pub const SWAP_CELL: f64 = 0.08;
+/// size of the donor beside the receiver, as a part of the receiver's
+pub const SWAP_BESIDE: f64 = 0.5;
+/// steps of the fine alignment: mm, degrees, per cent
+pub const SWAP_STEP_MM: f64 = 0.5;
+pub const SWAP_STEP_DEG: f64 = 5.0;
+pub const SWAP_STEP_SIZE: f64 = 5.0;
+/// the copy being placed: blue; the result: ivory
+pub const SWAP_COPY_COLOR: [f32; 4] = [0.35, 0.6, 0.95, 1.0];
+pub const SWAP_COLOR: [f32; 4] = [0.93, 0.88, 0.76, 1.0];
+/// the part of the donor kept, the part of the receiver replaced
+pub const SWAP_KEEP_COLOR: [f32; 4] = [0.25, 0.8, 0.35, 1.0];
+pub const SWAP_LIMIT_COLOR: [f32; 4] = [0.9, 0.22, 0.18, 1.0];

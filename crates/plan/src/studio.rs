@@ -8,7 +8,7 @@ use crate::splint::fr;
 use crate::strap::Strap;
 use crate::wrap::Wrap;
 use crate::{choices, record};
-use kernel::glam::{DAffine3, DMat3, DVec3};
+use kernel::glam::{DAffine3, DMat3, DQuat, DVec3};
 use kernel::solid::{self, Op, Solid};
 use kernel::{Mesh, Progress, shapes, topology};
 
@@ -36,6 +36,8 @@ record! {
         /// The shells around objects, and the settings of the next one.
         pub wraps: Vec<Wrap> = vec![],
         pub wrap: Wrap = Wrap::default(),
+        /// Two objects aligned, and a part of one replaced by the other.
+        pub swap: crate::swap::Swap = Default::default(),
     }
 }
 
@@ -46,7 +48,7 @@ pub fn from(s: &Step) -> Option<Id> { s.source.strip_prefix(FROM)?.parse().ok() 
 /// May its shape be changed as it is? What comes from the patient or belongs to the plan is copied first.
 pub fn own(case: &Case, o: &Object) -> bool { guide::is_part(case, o) && o.role != Role::Scan }
 /// A file written with its faces the wrong way round encloses a negative volume.
-fn righted(m: &Mesh) -> Option<Mesh> { (m.volume() < 0.0 && kernel::repair::open_edges(&m.tris).len() * 50 < m.tris.len()).then(|| Mesh::new(m.verts.clone(), m.tris.iter().map(|t| [t[0], t[2], t[1]]).collect())) }
+pub(crate) fn righted(m: &Mesh) -> Option<Mesh> { (m.volume() < 0.0 && kernel::repair::open_edges(&m.tris).len() * 50 < m.tris.len()).then(|| Mesh::new(m.verts.clone(), m.tris.iter().map(|t| [t[0], t[2], t[1]]).collect())) }
 
 pub fn wrong_way(o: &Object) -> bool { righted(parts::base(o)).is_some() }
 
@@ -55,6 +57,27 @@ pub fn ready(case: &mut Case, id: Id) -> Result<Id, String> {
     let id = if own(case, case.get(id).ok_or("Objet introuvable")?) { case.get_mut(id).unwrap().visible = true; id } else { guide::copy(case, id)? };
     if let Some(m) = righted(parts::base(case.get(id).unwrap())) { parts::set_base(case, id, m)?; }
     Ok(id)
+}
+
+/// Moved, turned or stretched, all given in the patient's coordinates. A pose only moves and turns: a change of size goes
+/// into the surface. Answers what was done to it, in the object's coordinates.
+pub fn stretch(case: &mut Case, id: Id, m: DAffine3) -> Result<DAffine3, String> {
+    let pose = case.get(id).ok_or("Objet introuvable")?.pose;
+    let q = DQuat::from_mat3(&m.matrix3).normalize();
+    if m.matrix3.abs_diff_eq(DMat3::from_quat(q), 1e-9) { case.get_mut(id).unwrap().pose = m * pose; return Ok(DAffine3::IDENTITY); }
+    if layered(case.get(id).unwrap()) { melt(case, id)?; }
+    // One size for all directions: turned as asked; otherwise stretched where it stands.
+    let s = m.matrix3.determinant().cbrt();
+    let whole = s > 0.0 && (m.matrix3 * m.matrix3.transpose()).abs_diff_eq(DMat3::from_diagonal(DVec3::splat(s * s)), 1e-9 * s * s);
+    let new = if whole { m * pose * DAffine3::from_scale(DVec3::splat(1.0 / s)) } else { pose };
+    let bake = new.inverse() * m * pose;
+    let mesh = parts::base(case.get(id).unwrap()).moved(&bake);
+    case.get_mut(id).unwrap().pose = new;
+    parts::set_base(case, id, mesh)?;
+    // Its recipe no longer tells its shape.
+    case.studio.forms.retain(|f| f.object != id);
+    case.studio.straps.retain(|s| s.object != id);
+    Ok(bake)
 }
 
 // --- Several objects in one

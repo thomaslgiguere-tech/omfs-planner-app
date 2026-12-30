@@ -46,6 +46,24 @@ pub fn rigid(from: &[DVec3], to: &[DVec3], weights: Option<&[f64]>) -> DAffine3 
     DAffine3::from_mat3_translation(r, b - r * a)
 }
 
+/// The same with one size for all directions: rotation, translation and scale (never a mirror).
+pub fn similar(from: &[DVec3], to: &[DVec3]) -> DAffine3 {
+    let r = rigid(from, to, None).matrix3;
+    let mean = |l: &[DVec3]| l.iter().sum::<DVec3>() / l.len().max(1) as f64;
+    let (a, b) = (mean(from), mean(to));
+    let all: f64 = from.iter().map(|p| (*p - a).length_squared()).sum();
+    let s = if all > 0.0 { from.iter().zip(to).map(|(p, q)| (r * (*p - a)).dot(*q - b)).sum::<f64>() / all } else { 1.0 };
+    DAffine3::from_mat3_translation(r * s, b - r * a * s)
+}
+/// Second extent of points over the first: near 0 when they are on one line.
+pub fn spread(p: &[DVec3]) -> f64 {
+    let c = p.iter().sum::<DVec3>() / p.len().max(1) as f64;
+    let mut m = [[0.0; 3]; 3];
+    for q in p { let d = (*q - c).to_array(); for i in 0..3 { for j in 0..3 { m[i][j] += d[i] * d[j]; } } }
+    let e = eigen(m);
+    (e[1].0.max(0.0) / e[0].0.max(1e-18)).sqrt()
+}
+
 /// Least squares: the x minimising the sum of w (row·x - value)². Directions the rows say nothing about stay at zero.
 pub fn least_squares<const N: usize>(rows: impl IntoIterator<Item = ([f64; N], f64, f64)>) -> [f64; N] {
     let (mut a, mut b) = ([[0.0; N]; N], [0.0; N]);

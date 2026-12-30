@@ -2,6 +2,7 @@
 //! Units: mm. Axes: patient LPS (+X left, +Y posterior, +Z superior).
 pub mod band;
 pub mod base;
+pub mod blend;
 pub mod cloud;
 pub mod crossing;
 pub mod fit;
@@ -13,6 +14,7 @@ pub mod repair;
 pub mod sculpt;
 pub mod shapes;
 pub mod solid;
+pub mod swap;
 pub mod thickness;
 pub mod tissue;
 pub mod topology;

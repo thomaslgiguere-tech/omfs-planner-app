@@ -134,6 +134,8 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
     let Some(id) = at else {
         help(ui, "Cliquez un objet dans la vue, ajoutez un STL ou placez une forme : tous les outils s'appliquent ensuite.");
         fold(ui, "Formes et socle", true, |ui| forms(app, ui, None));
+        crate::swaps::align(app, ui);
+        crate::swaps::replace(app, ui);
         return;
     };
     let own = app.case().get(id).is_some_and(|o| studio::own(app.case(), o));
@@ -142,7 +144,9 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
     for p in problem.lines() { bad(ui, p); }
     crate::straps::panel(app, ui);
     crate::wraps::panel(app, ui);
+    crate::swaps::align(app, ui);
     fold(ui, "Unir et soustraire", true, |ui| unite(app, ui, id));
+    crate::swaps::replace(app, ui);
     fold(ui, "Couper", false, |ui| workshop::trims(app, ui, id, true));
     fold(ui, "Pinceaux et polissage", false, |ui| workshop::brushes(app, ui, id));
     fold(ui, "Zone choisie", false, |ui| zone(app, ui, id));

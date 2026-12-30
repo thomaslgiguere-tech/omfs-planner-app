@@ -199,3 +199,15 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **138.** Une arête d'au moins 45° n'est pas comptée comme mince ; un bord plus effilé l'est. Bonne limite ?
 - [ ] **139.** Mesurée tous les 0,5 mm (plus espacé sur une très grande pièce, et c'est dit) : un défaut plus petit peut échapper. Les points de moins de 1 mm² sont comptés, sans bouton.
 - [ ] **140.** Une mandibule segmentée anonymisée donne 68 endroits sous 1,0 mm, dont de petites cavités internes. Utile sur un guide ou un splint ; trop bavard sur un os ?
+
+## T. Aligner deux objets et remplacer une partie (2026-12-30)
+
+- [ ] **141.** « Aligner deux objets », dans « Mode création » : c'est le « Swap d'objets » de l'add-on, en deux volets. L'objet à amener est toujours une copie bleue « (à placer) » ; l'original est caché et intact.
+- [ ] **142.** Paires de points : un clic sur l'objet à amener, puis au même endroit sur l'autre. Trois paires au moins, bien écartées. Un point se glisse pour corriger ; l'écart restant est affiché.
+- [ ] **143.** « Adapter aussi la taille » est coché au départ, comme dans l'add-on. À décocher pour deux objets déjà à la bonne grandeur (deux empreintes, une plaque) : pas bon départ pour la clinique ?
+- [ ] **144.** « Partie à garder » : une ligne glissée à travers l'objet, le vert est exactement ce qui restera, coupé à plat et refermé. « Autre côté » et « Ajuster » (flèches et anneaux) la corrigent.
+- [ ] **145.** Ensuite, au choix : « Unir », « Soustraire », ou « Remplacer une partie » (la ligne rouge dit où l'objet de départ s'arrête).
+- [ ] **146.** Le raccord est une surface inventée, lisse. Ses réglages de départ sont ceux de l'add-on : transition 3 mm, base ajustée au col, finesse 0,08 mm.
+- [ ] **147.** « Adoucir au pinceau » ne touche que la nouvelle partie. « Continuer avec un autre objet » garde ce qui est fait.
+- [ ] **148.** Parité avec l'add-on sur des formes inventées : mêmes triangles gardés, volume à 0,03 % près. Au creux du raccord, l'écart va jusqu'à 0,18 mm, pour 0,10 visé (`essais/parite_swap`). Pas encore essayé sur un vrai buste ni un vrai condyle.
+- [ ] **149.** S agrandit l'objet choisi, comme dans Blender. Une copie est faite si l'objet vient du patient.

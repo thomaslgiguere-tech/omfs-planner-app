@@ -121,6 +121,12 @@ impl Data for Zones {
 
 impl Object {
     pub fn world(&self, p: Vec3) -> DVec3 { self.pose.transform_point3(p.as_dvec3()) }
+    /// Its box along the patient's axes, where it stands.
+    pub fn bounds(&self) -> (DVec3, DVec3) {
+        let m: kernel::glam::Affine3A = kernel::glam::Affine3A::from_mat4(self.pose.as_affine3().into());
+        let (lo, hi) = self.mesh.verts.iter().fold((kernel::glam::Vec3::INFINITY, kernel::glam::Vec3::NEG_INFINITY), |(l, h), v| { let p = m.transform_point3(*v); (l.min(p), h.max(p)) });
+        (lo.as_dvec3(), hi.as_dvec3())
+    }
     pub fn center(&self) -> DVec3 { self.world(self.mesh.center()) }
     /// Its surface where it is now, in patient coordinates.
     pub fn placed(&self) -> Mesh { self.mesh.moved(&self.pose) }
@@ -209,6 +215,7 @@ impl Case {
         self.studio.forms.retain(|f| f.object != id);
         self.studio.straps.retain(|s| s.object != id);
         self.studio.wraps.retain(|w| w.object != id);
+        crate::swap::forget(self, id);
         crate::fit::forget(self, id);
         self.objects.retain(|o| o.id != id);
         self.registrations.retain(|r| r.scan != id);

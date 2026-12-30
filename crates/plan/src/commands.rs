@@ -212,6 +212,30 @@ pub static ALL: &[Command] = commands! {
         let inv = c.get(crate::strap::get(c, id).unwrap().on).unwrap().pose.inverse();
         crate::strap::change(c, id, |s| { sizes(s); if !points.is_empty() { s.points = points.iter().map(|p| inv.transform_point3(*p)).collect(); } }).map(|_| String::new())
     };
+    "swap_objects" "Choisir les deux objets" "host (ne bouge pas), donor (à amener), beside (vrai : le poser à côté)" |c, _, a| {
+        let (h, d) = (a.object(c, "host")?, a.object(c, "donor")?);
+        crate::swap::set_host(c, Some(h));
+        crate::swap::set_donor(c, Some(d));
+        if a.flag("beside") { crate::swap::beside(c)?; }
+        Ok(String::new())
+    };
+    "swap_align" "Aligner par points" "moves, stays [[x,y,z], …] (mêmes endroits sur l'objet à amener et sur l'autre, coordonnées du patient ; absents : les points déjà placés), size (adapter aussi la taille)" |c, _, a| {
+        let l = |k: &str| a.0.get(k).list().iter().map(DVec3::load).collect::<Result<Vec<_>, _>>();
+        let (m, s) = (l("moves")?, l("stays")?);
+        if m.len() != s.len() { return Err("moves et stays : autant de points".into()); }
+        if !m.is_empty() { c.studio.swap.pairs.clear(); for (p, q) in m.into_iter().zip(s) { crate::swap::click(c, p)?; crate::swap::click(c, q)?; } }
+        if *a.0.get("size") != Json::Null { c.studio.swap.size = a.flag("size"); }
+        crate::swap::align(c)
+    };
+    "swap_line" "Tracer une ligne" "kept (vrai : partie à garder de l'objet amené ; faux : partie à remplacer de l'autre), at, normal [x,y,z], turn (autre côté)" |c, _, a| {
+        let k = a.flag("kept");
+        if *a.0.get("at") != Json::Null { crate::swap::draw(c, k, a.point("at")?, a.point("normal")?)?; }
+        if a.flag("turn") { crate::swap::turn(c, k); }
+        crate::swap::zone(c, k).ok_or("Tracez d'abord la ligne")?.map(|m| format!("{:.0} mm² choisis", m.area()))
+    };
+    "swap_keep" "Garder la partie verte" "" |c, _, _| crate::swap::cut(c);
+    "swap_make" "Remplacer une partie" "réglages dans studio.swap (transition, neck, shape, softness, cell)" |c, p, _| crate::swap::make(c, p);
+    "swap_next" "Continuer avec un autre objet" "" |c, _, _| crate::swap::next(c).map(|_| String::new());
     "stand" "Socle sous une pièce" "object, down [x,y,z], side [x,y,z]" |c, _, a| { let id = a.object(c, "object")?; crate::studio::stand(c, id, a.point("down")?, a.point("side")?)?; Ok(String::new()) };
     "other_half" "Garder aussi l'autre moitié" "object, n (coupe)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::other_half(c, id, a.num("n")? as u32).map(|_| String::new()) };
     "zone_push" "Pousser la zone peinte" "object, by (mm, négatif : creuser)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::push(c, id, a.num("by")?) };

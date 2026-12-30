@@ -85,10 +85,12 @@ impl Strokes {
     pub fn apply(self, c: &mut Case) -> Result<(), String> {
         let mask = self.mask;
         if let Some(what) = self.paint { what.set(c, self.id, Zones(Arc::new(mask))); return Ok(()); }
+        // Protected of itself, nothing painted by hand: found again next time, and nothing stays dark in the meantime.
+        let usual = plan::swap::protected(c, self.id).is_some_and(|z| *z.0 == mask);
         let Some(o) = c.get_mut(self.id) else { return Ok(()) };
         // No protection left on a guide: that was chosen, and is kept.
         let chosen = matches!(o.role, plan::case::Role::Guide | plan::case::Role::Splint);
-        o.zones = if chosen || mask.iter().any(|m| *m > 0.0) { Zones(Arc::new(mask)) } else { Zones::default() };
+        o.zones = if chosen || !usual && mask.iter().any(|m| *m > 0.0) { Zones(Arc::new(mask)) } else { Zones::default() };
         if let Some(m) = self.mesh { plan::guide::by_hand(c, self.id); plan::parts::set_base(c, self.id, Shape::from(m))?; }
         Ok(())
     }
@@ -365,7 +367,7 @@ impl App {
         let m = plan::parts::base(o);
         let mut sculpt = Sculpt::new(&m.verts, &m.tris);
         // The face made to fit the patient is protected without having to think of it.
-        let mask = if o.zones.0.len() == m.verts.len() { o.zones.clone() } else if matches!(o.role, plan::case::Role::Guide | plan::case::Role::Splint) { plan::guide::intrados(self.case(), o.id).unwrap_or_default() } else { Zones::default() };
+        let mask = if o.zones.0.len() == m.verts.len() { o.zones.clone() } else if matches!(o.role, plan::case::Role::Guide | plan::case::Role::Splint) { plan::guide::intrados(self.case(), o.id).unwrap_or_default() } else { plan::swap::protected(self.case(), o.id).unwrap_or_default() };
         if mask.0.len() == m.verts.len() { sculpt.mask = sculpt.order.iter().map(|i| mask.0[*i as usize]).collect(); }
         let gpu = self.gpu.upload_sculpt(&sculpt);
         self.session = Some(Session { id: o.id, paint: None, sculpt, gpu, undo: vec![], redo: vec![], epoch: 0 });
@@ -503,6 +505,7 @@ impl eframe::App for App {
         crate::workshop::before_frame(self);
         crate::straps::before_frame(self);
         crate::wraps::before_frame(self);
+        crate::swaps::before_frame(self);
         crate::thick::before_frame(self);
         crate::studio::before_frame(self);
         self.answer_calls();

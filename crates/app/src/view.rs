@@ -422,6 +422,10 @@ impl App {
         }
         let upper = self.ui.more.bite.adjust && self.active == Section::Occlusion && !self.case().occlusion.split();
         if upper && let Some(o) = self.case().at(self.case().occlusion.upper).filter(|o| o.visible) { return Some(Movable { id: o.id, pivot: o.center().as_vec3(), axes: AXES, slides: true }); }
+        if let Some((k, p)) = crate::swaps::held(self) {
+            let on = if k { plan::swap::donor(self.case()) } else { plan::swap::host(self.case()) }?;
+            return Some(Movable { id: on.id, pivot: p.translation.as_vec3(), axes: [p.matrix3.x_axis, p.matrix3.y_axis, p.matrix3.z_axis].map(|a| a.as_vec3()), slides: true });
+        }
         if !self.show.handles { return None; }
         let o = self.object().filter(|o| !o.locked && o.visible && o.movement.is_none())?;
         Some(Movable { id: o.id, pivot: o.center().as_vec3(), axes: AXES, slides: true })
@@ -490,6 +494,11 @@ impl App {
             self.grab = Some(Grab::new(Grabbed::Object(id), o.pose, pivot, kind, modal, p));
             return;
         }
+        if let Some((k, plane)) = crate::swaps::held(self) {
+            if matches!(kind, Kind::Size(_)) { return; }
+            self.grab = Some(Grab::new(Grabbed::Limit(k), plane, pivot, kind, modal, p));
+            return;
+        }
         let o = self.case().get(id).unwrap();
         let name = o.name.clone();
         if o.movement.as_ref().is_some_and(|m| m.locked) { self.warn(format!("Le mouvement de {name} est verrouillé")); return; }
@@ -504,7 +513,7 @@ impl App {
     }
 
     fn grab_axes(&self) -> [Vec3; 3] {
-        let m = self.grab.as_ref().and_then(|g| { let Grabbed::Object(id) = g.what; self.shown().get(id) }).and_then(|o| o.movement.as_ref()).and_then(|m| movement::axes(self.case(), m));
+        let m = self.grab.as_ref().and_then(|g| self.shown().get(g.object()?)).and_then(|o| o.movement.as_ref()).and_then(|m| movement::axes(self.case(), m));
         // As in Blender the keys X, Y, Z follow the patient's own directions: left, back, up.
         m.map_or([Vec3::X, Vec3::Y, Vec3::Z], |a| [a.x_axis, a.y_axis, a.z_axis].map(|a| a.as_vec3()))
     }
@@ -512,9 +521,11 @@ impl App {
     fn apply_grab(&mut self, steps: bool) {
         let Some(g) = &self.grab else { return };
         let (q, t) = g.movement(&self.cam, self.view_size(), steps);
-        let (Grabbed::Object(id), start, c) = (g.what, g.start, g.pivot.as_dvec3());
+        if matches!(g.kind, Kind::Size(_)) { return self.redraw(); }
+        let (what, start, c) = (g.what, g.start, g.pivot.as_dvec3());
         let q = DQuat::from_xyzw(q.x as f64, q.y as f64, q.z as f64, q.w as f64).normalize();
         let to = DAffine3::from_translation(t.as_dvec3() + c) * DAffine3::from_quat(q) * DAffine3::from_translation(-c) * start;
+        let id = match what { Grabbed::Object(id) => id, Grabbed::Limit(k) => return self.slide("Ajuster la ligne", |c| plan::swap::set_plane(c, k, to)) };
         if self.ui.more.print.open { return crate::print::place(self, id, to); }
         let seating = self.active == Section::Occlusion;
         self.slide("Déplacer", |case| {
@@ -525,6 +536,7 @@ impl App {
     }
 
     fn end_grab(&mut self, keep: bool) {
+        if keep && matches!(self.grab, Some(Grab { kind: Kind::Size(_), .. })) { crate::swaps::resized(self); }
         if self.grab.take().is_none() { return; }
         if keep { self.editor.release(); } else { self.editor.abandon(); }
         self.redraw();
@@ -573,6 +585,7 @@ impl App {
         }
     }
 
+    pub fn see_all(&mut self) { let to = self.anim.map_or(self.cam, |a| a.1).framed(self.bounds(), self.view_size()); self.go(to); }
     fn four_views(&self) -> bool { self.show.slices && self.case().scan.is_some() && !self.ui.more.print.open }
     /// This view in the place of all, or all as they were.
     pub fn enlarge(&mut self, k: usize) {
@@ -607,7 +620,7 @@ impl App {
                 self.drag = Some(if pick == Pick::Lasso { Drag::Lasso(vec![p]) } else { Drag::Press { from: p, shift: false } });
                 return;
             }
-            if button == B::Primary && matches!(self.tool, Tool::Trim | Tool::Wrap(_)) { self.drag = Some(Drag::Line(p)); return; }
+            if button == B::Primary && matches!(self.tool, Tool::Trim | Tool::Wrap(_) | Tool::Divide(_)) { self.drag = Some(Drag::Line(p)); return; }
             if button == B::Primary && let Some(s) = self.stroke_at(p, m) { self.drag = Some(s); return; }
             self.drag = match button {
                 B::Primary => match self.handle_at(p) {
@@ -657,7 +670,7 @@ impl App {
                     self.redraw();
                 }
                 Some(Drag::Lasso(l)) => crate::workshop::lasso(self, &l, !self.mods.ctrl),
-                Some(Drag::Line(from)) => { let to = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min)); if let Tool::Wrap(id) = self.tool { crate::wraps::along(self, id, from, to); } else { crate::workshop::cut_along(self, from, to); } }
+                Some(Drag::Line(from)) => { let to = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min)); if let Tool::Wrap(id) = self.tool { crate::wraps::along(self, id, from, to); } else if let Tool::Divide(k) = self.tool { crate::swaps::along(self, k, from, to); } else { crate::workshop::cut_along(self, from, to); } }
                 Some(d @ (Drag::Spot(_) | Drag::SliceMark(..))) => {
                     let still = (self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min))).distance(self.ui.more.shop.pressed) < CLICK_MOVE;
                     crate::straps::let_go(self, &d, still);
@@ -773,15 +786,16 @@ impl App {
             return;
         }
         let axes = self.grab_axes();
-        let slides = !self.grab.as_ref().and_then(|g| { let Grabbed::Object(id) = g.what; self.shown().get(id) }).is_some_and(|o| o.movement.as_ref().is_some_and(|m| m.preset.proximal())) || self.ui.more.print.open;
+        let slides = !self.grab.as_ref().and_then(|g| self.shown().get(g.object()?)).is_some_and(|o| o.movement.as_ref().is_some_and(|m| m.preset.proximal())) || self.ui.more.print.open;
         if let Some(g) = &mut self.grab {
-            let axis = |g: &mut Grab, a| { let k = if matches!(g.kind, Kind::Move(_)) { Kind::Move(Some(a)) } else { Kind::Turn(Some(a)) }; g.restart(k); };
+            let axis = |g: &mut Grab, a| { let k = match g.kind { Kind::Move(_) => Kind::Move(Some(a)), Kind::Size(_) => Kind::Size(Some(a)), _ => Kind::Turn(Some(a)) }; g.restart(k); };
             match key {
                 Key::X => axis(g, axes[0]),
                 Key::Y => axis(g, axes[1]),
                 Key::Z => axis(g, axes[2]),
                 Key::G if !slides => return,
                 Key::G => g.restart(Kind::Move(None)),
+                Key::S if self.active == Section::Create && g.object().is_some() => g.restart(Kind::Size(None)),
                 Key::R => g.restart(Kind::Turn(None)),
                 Key::Backspace => { g.typed.pop(); }
                 Key::Enter => return self.end_grab(true),
@@ -865,6 +879,7 @@ impl App {
             }
             Key::G => return self.start_grab(Kind::Move(None), true, p),
             Key::R => return self.start_grab(Kind::Turn(None), true, p),
+            Key::S if self.tool == Tool::None && self.brush.is_none() => { if crate::swaps::held(self).is_none() && crate::swaps::can_size(self) { self.start_grab(Kind::Size(None), true, p); } return; }
             _ => return,
         };
         self.go(to);
@@ -973,7 +988,7 @@ impl App {
                 paint.circle_filled(at(b), 5.0, Color32::from_rgb(255, 235, 120));
                 ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::Grabbing);
             }
-            let text = if !matches!(g.kind, Kind::Move(_)) { format!("{angle:.1}°").replace('.', ",") } else { words(t) };
+            let text = if let Kind::Size(_) = g.kind { format!("{:.0} %", g.factor(&self.cam, self.view_size(), self.mods.ctrl) * 100.0) } else if !matches!(g.kind, Kind::Move(_)) { format!("{angle:.1}°").replace('.', ",") } else { words(t) };
             if let Some(c) = self.cam.project(to, self.view_size()) {
                 paint.text(at(c) + vec2(14.0, -HANDLE - 12.0), Align2::LEFT_BOTTOM, if g.typed.is_empty() { text } else { format!("{text}   [{}]", g.typed) }, FontId::proportional(17.0), Color32::from_rgb(255, 235, 120));
             }

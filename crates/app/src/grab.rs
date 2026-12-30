@@ -3,11 +3,11 @@ use crate::camera::Camera;
 use kernel::glam::{DAffine3, Quat, Vec2, Vec3};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Grabbed { Object(u32) }
+pub enum Grabbed { Object(u32), /** A line drawn across an object. */ Limit(bool) }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 /// `Swing`: the bone is held at this point and follows the hand by turning about the pivot, in every direction, never sliding.
-pub enum Kind { Move(Option<Vec3>), Turn(Option<Vec3>), Swing(Vec3) }
+pub enum Kind { Move(Option<Vec3>), Turn(Option<Vec3>), Swing(Vec3), Size(Option<Vec3>) }
 
 pub struct Grab {
     /// Who follows the hand.
@@ -38,13 +38,14 @@ fn on_facing_plane(cam: &Camera, size: Vec2, p: Vec2, pivot: Vec3) -> Vec3 {
 }
 
 impl Grab {
+    pub fn object(&self) -> Option<u32> { match self.what { Grabbed::Object(id) => Some(id), Grabbed::Limit(_) => None } }
     pub fn new(what: Grabbed, start: DAffine3, pivot: Vec3, kind: Kind, modal: bool, p: Vec2) -> Self {
         Self { what, start, pivot, kind, typed: String::new(), modal, from: p, at: p, last: p, angle: 0.0 }
     }
 
     /// Another axis or gesture: start again from the original pose, at the present mouse position.
     pub fn restart(&mut self, kind: Kind) {
-        let kind = if self.kind == kind { match kind { Kind::Move(_) => Kind::Move(None), Kind::Turn(_) => Kind::Turn(None), k => k } } else { kind };
+        let kind = if self.kind == kind { match kind { Kind::Move(_) => Kind::Move(None), Kind::Turn(_) => Kind::Turn(None), Kind::Size(_) => Kind::Size(None), k => k } } else { kind };
         (self.kind, self.from, self.at, self.angle) = (kind, self.last, self.last, 0.0);
         self.typed.clear();
     }
@@ -70,10 +71,19 @@ impl Grab {
 
     pub fn number(&self) -> Option<f32> { self.typed.replace(',', ".").parse().ok() }
 
+    /// How many times bigger: the distance of the mouse to the middle of the object, now and at the start.
+    pub fn factor(&self, cam: &Camera, size: Vec2, steps: bool) -> f32 {
+        if let Some(n) = self.number() { return if n.abs() < 0.01 { 1.0 } else { n.abs() }; }
+        let Some(c) = cam.project(self.pivot, size) else { return 1.0 };
+        let f = self.at.distance(c) / self.from.distance(c).max(8.0);
+        (if steps { (f * 10.0).round() / 10.0 } else { f }).clamp(0.05, 20.0)
+    }
+
     /// (rotation, translation) from the starting pose.
     pub fn movement(&self, cam: &Camera, size: Vec2, steps: bool) -> (Quat, Vec3) {
         let snap = |v: f32, s: f32| if steps { (v / s).round() * s } else { v };
         match self.kind {
+            Kind::Size(_) => (Quat::IDENTITY, Vec3::ZERO),
             Kind::Move(Some(a)) => {
                 let d = self.number().unwrap_or_else(|| snap(on_axis(cam, size, self.at, self.pivot, a) - on_axis(cam, size, self.from, self.pivot, a), 1.0));
                 (Quat::IDENTITY, a * d)

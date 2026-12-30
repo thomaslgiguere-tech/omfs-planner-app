@@ -11,6 +11,7 @@ mod splints;
 mod straps;
 mod thick;
 mod wraps;
+mod swaps;
 mod studio;
 mod table;
 mod camera;

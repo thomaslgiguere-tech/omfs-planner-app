@@ -179,6 +179,8 @@ impl App {
             Some("strap") => { self.stop_brush(); self.tool = Tool::Strap(None); }
             Some("mirror") => { self.stop_brush(); self.tool = Tool::Mirror(self.selected.ok_or("choisissez l'objet (select)")?, vec![]); }
             Some("wrap") => { self.stop_brush(); self.tool = Tool::Wrap(self.selected.ok_or("choisissez l'objet (select)")?); }
+            Some("match") => { self.stop_brush(); self.tool = Tool::Match; }
+            Some(k @ ("keep_line" | "stop_line")) => { self.stop_brush(); self.tool = Tool::Divide(k == "keep_line"); }
             Some("rest") => { self.stop_brush(); self.tool = Tool::Rest; }
             _ => {}
         }

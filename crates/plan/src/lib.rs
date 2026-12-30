@@ -31,6 +31,7 @@ pub mod seg;
 pub mod soft;
 pub mod splint;
 pub mod strap;
+pub mod swap;
 pub mod wrap;
 pub mod studio;
 pub mod thickness;
