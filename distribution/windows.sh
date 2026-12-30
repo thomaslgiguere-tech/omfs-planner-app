@@ -18,8 +18,8 @@ uv run --offline --no-project --python 3.13 --with numpy python "$here/icone.py"
 for s in 16 32 48 256; do sips -z $s $s "$work/icone.png" --out "$work/$s.png" >/dev/null; done
 uv run --offline --no-project --python 3.13 python "$here/ressource.py" "$work" "$version" > "$work/app.rc"
 (cd "$work" && $mingw-windres app.rc -O coff -o app.res.o)
-# Encoded form: the project path contains spaces.
-export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\x1f' -C target-feature=+crt-static -C link-arg=-static -L)native=$work/static"$'\x1f-Clink-arg='"$work/app.res.o"
+# Encoded form: the project path contains spaces. The folders of this Mac, with the name of its owner, stay out of the program.
+export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\x1f' -C target-feature=+crt-static -C link-arg=-static "--remap-path-prefix=$HOME=~" -L)native=$work/static"$'\x1f-Clink-arg='"$work/app.res.o"
 cargo build --offline --release --target $t --manifest-path "$root/Cargo.toml" -p app
 if [ "${1:-}" = tests ]; then
     rm -rf "$out/tests"; mkdir -p "$out/tests"

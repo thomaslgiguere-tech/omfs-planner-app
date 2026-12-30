@@ -7,10 +7,12 @@ root="$here/.."
 place="$root/dist/OMFS Planner.app"
 new="$root/dist/.nouveau"; app="$new/OMFS Planner.app"
 export MACOSX_DEPLOYMENT_TARGET=13.0
-cargo build --offline --release --manifest-path "$root/Cargo.toml" -p app
+# The folders of this Mac, with the name of its owner, stay out of the program. Its own target: the everyday build keeps its cache.
+t=aarch64-apple-darwin
+CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --offline --release --target $t --manifest-path "$root/Cargo.toml" -p app
 rm -rf "$new"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$here/Info.plist" "$app/Contents/"
-cp "${CARGO_TARGET_DIR:-$root/target}/release/omfs-planner" "$app/Contents/MacOS/omfs-planner"
+cp "${CARGO_TARGET_DIR:-$root/target}/$t/release/omfs-planner" "$app/Contents/MacOS/omfs-planner"
 strip "$app/Contents/MacOS/omfs-planner"
 cp "$root/LICENSE" "$app/Contents/Resources/"
 uv run --offline --no-project --python 3.13 python "$here/licences.py" > "$app/Contents/Resources/LICENCES-TIERCES.txt"
