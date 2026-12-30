@@ -12,6 +12,8 @@ rm -rf "$new"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$here/Info.plist" "$app/Contents/"
 cp "${CARGO_TARGET_DIR:-$root/target}/release/omfs-planner" "$app/Contents/MacOS/omfs-planner"
 strip "$app/Contents/MacOS/omfs-planner"
+cp "$root/LICENSE" "$app/Contents/Resources/"
+uv run --offline --no-project --python 3.13 python "$here/licences.py" > "$app/Contents/Resources/LICENCES-TIERCES.txt"
 icons="$new/icone.iconset"; mkdir -p "$icons"
 uv run --offline --no-project --python 3.13 --with numpy python "$here/icone.py" "$icons/icon_512x512@2x.png"
 for s in 16 32 128 256 512; do sips -z $s $s "$icons/icon_512x512@2x.png" --out "$icons/icon_${s}x$s.png" >/dev/null; done

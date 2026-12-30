@@ -255,7 +255,12 @@ Pour l'instant : on ne peut plus annuler un pas d'avant l'import du CBCT, ni plu
 l'actualisation attend la fin d'un calcul, de l'IA ou d'un export, et refuse pendant la vérification d'une segmentation.
 Pour préparer une nouvelle version : `bash distribution/mac.sh`. Une fenêtre ouverte depuis `dist` la voit d'elle-même.
 
-**Mises à jour par Git** *(proposé, rien n'est publié)* :
+**Publié le 2026-12-29** *(à la demande du chirurgien)* : dépôt `omfs-planner-app`, application Mac dans les Releases, page
+`/application/` du site. Installer et mettre à jour : la même ligne de Terminal (`distribution/installer_mac.sh`). Nouvelle version :
+changer le numéro dans `Info.plist`, `bash distribution/mac.sh`, `ditto -c -k --keepParent` vers `OMFS-Planner-Mac.zip` (nom fixe),
+Release GitHub.
+
+**Fabrication automatique par GitHub** *(proposée, pas faite)* :
 1. on pousse une version étiquetée (par exemple `v0.3.0`) sur GitHub ;
 2. GitHub fabrique l'application pour Mac et pour Windows, puis passe les tests ;
 3. l'application affiche « Nouvelle version » et l'installe quand on accepte ; les cas ne bougent pas.

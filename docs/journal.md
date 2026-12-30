@@ -7,10 +7,10 @@ Tout ce qui n'est pas commenté reste comme c'est.
 
 - [ ] **1. Os mal fermés** : je propose « toujours fermé, avec les bouchons affichés » au lieu de « même état que Blender ». L'application fait déjà ainsi ; la règle de `CLAUDE.md` n'est pas changée.
 - [ ] **2. Marges à faire valider par un superviseur** : 4 mm du nerf, 3 mm des racines, 0,5 mm d'erreur de superposition. Aussi les ratios des tissus mous, tirés de l'add-on.
-- [ ] **3. Cas de travail** : les champs du nom, du dossier et de la naissance sont remplis dans les fichiers DICOM. Sont-ils réels ?
+- [ ] **3. Cas de travail** : le champ du nom contient un nom de remplacement. Les champs du dossier et de la naissance sont remplis : sont-ils réels ?
 - [ ] **4. Vis trop proche d'une racine ou du nerf** : pas d'alerte pour l'instant, comme dans l'add-on. Je recommande de l'ajouter en premier.
-- [ ] **5. État dans `CLAUDE.md`** : il dit encore « étape 1, pas de code d'application ». Je le mets à jour ?
-- [ ] **6. Mises à jour par Git** : le plan est écrit (`plan.md`, section 13), rien n'est publié. Il faudra ton accord et un dépôt GitHub.
+- [x] **5. État dans `CLAUDE.md`** : mis à jour le 2026-12-29, à la publication.
+- [x] **6. Mises à jour par Git** : publié le 2026-12-29 (dépôt `omfs-planner-app`). Mettre à jour = relancer la ligne d'installation. La fabrication automatique par GitHub reste à faire.
 
 ## B. À essayer en premier
 
