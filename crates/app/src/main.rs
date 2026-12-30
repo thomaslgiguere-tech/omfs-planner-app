@@ -3,6 +3,7 @@
 mod app;
 mod begin;
 mod bite;
+mod canal;
 mod print;
 mod recover;
 mod refresh;

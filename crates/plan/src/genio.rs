@@ -118,7 +118,8 @@ pub fn apply(case: &mut Case, p: &Progress) -> Result<String, String> {
     Ok(format!("Menton coupé : {:.0} mm³{apart}{extra}", cut.volume))
 }
 
-/// (label, distance in mm above the cut, margin): negative = the cut goes through it.
+/// (label, distance in mm above the cut, margin): negative = the cut goes through it. A distance to a place of the canal
+/// that the CBCT does not show says so.
 pub fn safety(case: &Case) -> Vec<(String, Option<f64>, f64)> {
     let Some(at) = anchor(case) else { return vec![] };
     let (g, i, n) = (&case.genio, at.inverse(), normal(&case.genio));
@@ -130,13 +131,18 @@ pub fn safety(case: &Case) -> Vec<(String, Option<f64>, f64)> {
     for (role, label, margin) in [(Role::Nerve, "Canal du nerf", params::NERVE_SAFETY_MARGIN), (Role::Teeth, "Racines", params::ROOT_SAFETY_MARGIN)] {
         for o in case.of_role(role).filter(|o| o.visible) {
             let m = i * o.pose;
-            let mut low = [f64::MAX; 2];
-            for v in &o.mesh.verts {
+            let canal = crate::canal::of(case, o);
+            let mut low = [(f64::MAX, 0); 2];
+            for (k, v) in o.mesh.verts.iter().enumerate() {
                 let p = m.transform_point3(v.as_dvec3());
                 let side = (p.x >= 0.0) as usize;
-                if p.y <= [g.back_r, g.back_l][side] && p.x.abs() <= LATERAL { low[side] = low[side].min(above(p)); }
+                if p.y <= [g.back_r, g.back_l][side] && p.x.abs() <= LATERAL { let d = above(p); if d < low[side].0 { low[side] = (d, k); } }
             }
-            for (side, name) in ["D", "G"].iter().enumerate() { out.push((format!("{label} {name}"), (low[side] < f64::MAX).then_some(low[side]), margin)); }
+            for (side, name) in ["D", "G"].iter().enumerate() {
+                let near = (low[side].0 < f64::MAX).then_some(low[side].0);
+                let guessed = near.is_some() && canal.as_ref().is_some_and(|c| !c.reading.sees(low[side].1));
+                out.push((format!("{label} {name}{}", if guessed { " (deviné ici)" } else { "" }), near, margin));
+            }
         }
     }
     out

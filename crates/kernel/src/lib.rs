@@ -4,6 +4,7 @@ pub mod band;
 pub mod base;
 pub mod basins;
 pub mod blend;
+pub mod canal;
 pub mod cloud;
 pub mod crossing;
 pub mod fit;

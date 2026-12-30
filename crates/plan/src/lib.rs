@@ -1,5 +1,6 @@
 //! The surgical plan: the case, its undoable history, and every clinical operation. Works without a window.
 pub mod analysis;
+pub mod canal;
 pub mod case;
 pub mod ceph;
 pub mod commands;

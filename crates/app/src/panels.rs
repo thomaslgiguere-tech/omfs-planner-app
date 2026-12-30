@@ -521,6 +521,7 @@ fn genio_panel(app: &mut App, ui: &mut Panel) {
     boxed(ui, "Distance au-dessus du trait", |ui| for (l, d, margin) in rows {
         match d { None => help(ui, format!("{l} : hors de la coupe")), Some(d) if d < 0.0 => bad(ui, format!("{l} : TRAVERSÉ PAR LE TRAIT")), Some(d) => mark(ui, d >= margin, format!("{l} : {d:.1} mm (marge {margin} mm)")) }
     });
+    if let Some(o) = app.case().of_role(Role::Nerve).find(|o| o.visible) { crate::canal::legend(app, ui, o); }
     if app.case().genio.source.is_none() { return; }
     let (cut, stale) = (genio::segment(app.case()).is_some(), genio::stale(app.case()));
     if stale { bad(ui, "Le trait a changé depuis la coupe"); }

@@ -62,6 +62,7 @@ pub fn decor(app: &App, d: &mut Decor) {
             d.faded.insert(*id, 0.0);
         }
     }
+    crate::canal::decor(app, d);
 }
 
 pub fn panels(app: &mut App, ui: &mut Panel) {

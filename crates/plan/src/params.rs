@@ -24,6 +24,23 @@ pub const CUT_FRONTAL_ANGLE: f64 = 0.0;
 pub const CUT_POSTERIOR_EXTENT: f64 = 30.0;
 /// mm to the inferior alveolar nerve canal, TO CONFIRM
 pub const NERVE_SAFETY_MARGIN: f64 = 4.0;
+/// Is the nerve canal seen in the CBCT? (essais/canal_lu, 2026-12-30.) mm between two places looked at
+pub const CANAL_STEP: f64 = 0.5;
+/// mm from the middle of the canal: its inside up to here, its wall between these two
+pub const CANAL_INSIDE: f64 = 0.7;
+pub const CANAL_WALL: [f64; 2] = [0.6, 1.8];
+/// part of the directions around it that must meet a wall
+pub const CANAL_SHARE: f64 = 0.8;
+/// a wall is brighter than the inside by this part of the cortex's contrast at least
+pub const CANAL_LEAST: f64 = 0.08;
+/// part of the false canals drawn in the same bone that may pass for real ones: this sets how clear a wall must be
+pub const CANAL_LUCKY: f64 = 0.05;
+/// mm of canal looked at together; shorter stretches read are not kept; shorter ones missed between two are filled
+pub const CANAL_OVER: f64 = 3.0;
+pub const CANAL_RUN: f64 = 5.0;
+pub const CANAL_GAP: f64 = 2.0;
+/// colour of the canal where the CBCT does not show it
+pub const CANAL_GUESSED: [f32; 4] = [0.10, 0.92, 0.92, 1.0];
 /// mm to the tooth roots, TO CONFIRM
 pub const ROOT_SAFETY_MARGIN: f64 = 3.0;
 /// mm, yellow star below each mental foramen

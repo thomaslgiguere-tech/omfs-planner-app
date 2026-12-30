@@ -382,13 +382,19 @@ impl App {
         if self.contours[k].0 != Some((depth, self.editor.version, epoch)) {
             let mut lines = Vec::new();
             for o in self.case().objects.iter().filter(|o| o.visible && !o.mesh.is_empty()) {
-                let c = o.color.map(|c| (c * 255.0) as u8);
+                let shade = |c: [f32; 4]| { let c = c.map(|c| (c * 255.0) as u8); [c[0], c[1], c[2], 255] };
                 // The plane in the object's own coordinates.
                 let local = o.pose.inverse().transform_vector3(n.as_dvec3());
                 let d = (depth as f64 - o.pose.translation.dot(n.as_dvec3())) as f32;
                 let m = pose(o);
+                // The canal keeps its two colours here too.
+                let canal = plan::canal::of(self.case(), o).filter(|k| !k.sure() && self.session.as_ref().is_none_or(|s| s.id != o.id));
+                if let Some(k) = canal {
+                    for (part, c) in [(&k.read, o.color), (&k.guessed, plan::params::CANAL_GUESSED)] { lines.extend(part.section(local.as_vec3(), d).into_iter().map(|[a, b]| Line { a: m.transform_point3(a), b: m.transform_point3(b), color: shade(c) })); }
+                    continue;
+                }
                 let cut = match &self.session { Some(s) if s.id == o.id => kernel::mesh::section(&s.sculpt.pos, &s.sculpt.tris, local.as_vec3(), d), _ => o.mesh.section(local.as_vec3(), d) };
-                lines.extend(cut.into_iter().map(|[a, b]| Line { a: m.transform_point3(a), b: m.transform_point3(b), color: [c[0], c[1], c[2], 255] }));
+                lines.extend(cut.into_iter().map(|[a, b]| Line { a: m.transform_point3(a), b: m.transform_point3(b), color: shade(o.color) }));
             }
             self.contours[k] = (Some((depth, self.editor.version, epoch)), lines);
         }

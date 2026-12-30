@@ -262,6 +262,7 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
             if n == 0 { help(ui, "vide"); }
             else if s.doubtful(k) { doubt.push(s.name(k)); bad(ui, comma(format!("{n} morceaux : {} cm³", p.volumes.iter().take(4).map(|v| format!("{:.1}", v / 1000.0)).collect::<Vec<_>>().join(" ; ")))); }
             else { help(ui, comma(format!("{n} morceau{} · {all:.1} cm³", if n > 1 { "x" } else { "" }))); }
+            if !s.gray() && seen && seg::STRUCTURES[k].1 == plan::case::Role::Nerve && let Some(o) = app.case().get(id) { crate::canal::legend(app, ui, o); }
             if !s.gray() && n > 0 && seg::STRUCTURES[k].1 == plan::case::Role::Teeth {
                 let shared = plan::teeth::of(app.case(), id).count();
                 ui.horizontal(|ui| {

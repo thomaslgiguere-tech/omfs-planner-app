@@ -244,4 +244,13 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **171.** L'arcade d'origine est cachée et continue de servir au reste (recalage, coupes, marges). Les dents séparées sont de simples objets : elles ne suivent pas encore les mouvements des mâchoires. À dire si elles le devraient.
 - [ ] **172.** À faire avant « Valider » : ensuite les voxels ne sont plus en mémoire, et le bouton disparaît.
 - [ ] **173.** Le modèle « teeth » de TotalSegmentator (point 168) devient moins utile : les dents sont déjà séparées sans lui. Il reste intéressant pour la pulpe et comme deuxième avis.
-- [ ] **174.** Canal mandibulaire : continu des deux côtés. Mais sur le cas anonymisé, dans la moitié avant, l'image ne le montre presque pas : sa position vient surtout de l'IA. Rien ne le dit encore à l'écran.
+- [x] **174.** Canal mandibulaire : continu des deux côtés. Mais sur le cas anonymisé, dans la moitié avant, l'image ne le montre presque pas : sa position vient surtout de l'IA. C'est maintenant montré : section X.
+
+## X. Canal lu ou deviné (2026-12-30)
+
+- [ ] **175.** Le canal a deux couleurs, en 3D et dans les coupes : la sienne là où le scan montre sa paroi, turquoise là où l'IA l'a deviné. Toujours affiché quand le CBCT est dans le cas, sans bouton. À dire si c'est trop.
+- [ ] **176.** La légende et les longueurs sont dans « Segmentation à vérifier » et dans « Génioplastie : trait ». Une distance mesurée sur un bout deviné porte « (deviné ici) ». La marge de 4 mm ne change pas.
+- [ ] **177.** À juger sur les coupes : est-ce que la limite entre les deux couleurs tombe là où le chirurgien cesse de voir le canal ? Les zones de l'essai ont été jugées par l'assistant seulement.
+- [ ] **178.** Prudent exprès : dans le doute, il dit « deviné ». L'entrée du canal, en haut, est dite « devinée » même quand elle se voit, parce que l'os y est ouvert.
+- [ ] **179.** Dans un os très poreux, un bout deviné peut passer pour lu par hasard (jusqu'à 7 % sur des images inventées). « Lu » ne veut pas dire « exact ».
+- [ ] **180.** Pas encore branché : la BSSO et les vis n'affichent pas la mention. À dire si ce serait utile.

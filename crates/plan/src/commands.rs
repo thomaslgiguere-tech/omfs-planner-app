@@ -269,6 +269,7 @@ pub static ALL: &[Command] = commands! {
     "text" "Écrire sur une pièce" "object, a [x,y,z], b [x,y,z], normal [x,y,z] ; réglages dans writing.next" |c, _, a| { let id = a.object(c, "object")?; let t = c.writing.next.clone(); parts::write(c, id, a.point("a")?, a.point("b")?, a.point("normal")?, &t) };
     "part_step_delete" "Retirer une étape d'une pièce" "object, step" |c, _, a| { let id = a.object(c, "object")?; parts::remove(c, id, a.num("step")? as u32)?; Ok(String::new()) };
     "part_check" "Vérifier une pièce" "object" |c, p, a| { let id = a.object(c, "object")?; let k = parts::check(c.get(id).unwrap(), p)?; Ok(format!("{} : {} arêtes ouvertes, {} triangles qui se croisent, {} morceau(x), {:.1} mm³, {} texte(s){}", if k.ready() { "Prêt à imprimer" } else { "À corriger" }, k.open, k.crossings, k.pieces, k.volume, k.texts.len(), k.texts.iter().filter(|t| !parts::Check::text_ok(t)).map(|t| format!(" ; {} : lettres de {:.1} mm, {:.2} mm de matière dessous", t.name, t.letters, t.wall.unwrap_or(0.0))).collect::<String>())) };
+    "canal" "Canal lu ou deviné" "object (le canal) : ne change rien, dit sur combien de mm le CBCT le montre" |c, _, a| crate::canal::report(c, a.object(c, "object")?) ;
     "thickness" "Carte d'épaisseur" "object, min (mm une fois imprimé ; 1,0 si absent), scale (1 = grandeur réelle) : ne change rien, dit les endroits trop minces" |c, p, a| {
         let r = crate::thickness::Rule::default();
         let or = |k: &str, d: f64| if a.0.get(k) == &Json::Null { Ok(d) } else { a.num(k) };
