@@ -112,6 +112,8 @@ Les points à confirmer sont dans `journal.md`.
 | Miroir d'une pièce : plan médian du cas, sinon trois clics ; une copie | Simplifié | 4 | Proposition de la session de l'add-on, acceptée par le chirurgien (2026-12-29) ; journal, section R | à essayer |
 | Arrondi des bords du cylindre et du bloc (0 = comme aujourd'hui) | Simplifié | 4 | Proposition de la session de l'add-on, acceptée par le chirurgien (2026-12-29) ; journal, section R | à essayer |
 | Enveloppe : coque lisse autour d'un objet, même incomplet ; la partie inventée d'une autre couleur | Remplacé | 4 | Proposition de la session de l'add-on, acceptée par le chirurgien (2026-12-29) ; journal, section R | à essayer |
+| Carte d'épaisseur : la pièce se colore là où elle est trop mince, à l'échelle d'impression ; affichage seulement, refusée sur une pièce ouverte | Simplifié | 4 | Demande du chirurgien transmise par la session de l'add-on (2026-12-30) ; épaisseur minimale à choisir par lui | à planifier |
+| Paroi d'orbite : surface continue lue sur le scan, là où l'os segmenté est percé ; ce qui est deviné n'est jamais montré comme lu | Remplacé | 4 | Demande du chirurgien transmise par la session de l'add-on (2026-12-30) ; méthode essayée sur une seule orbite : un essai dans `essais/` avant tout bouton | à planifier |
 | Fenêtre des mouvements : se déplace, s'agrandit par un coin, garde sa place | Remplacé | 3 | Demande du chirurgien (2026-12-29) ; `table.rs` | à essayer |
 | Chape | Identique | 4 | `splint.py` ; la génioplastie en a besoin | à essayer |
 | Splint, trous de fils | Identique | 6 | `splint.py`, `splint_holes.py` | à essayer |
