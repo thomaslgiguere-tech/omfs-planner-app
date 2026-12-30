@@ -73,7 +73,9 @@ Les points à confirmer sont dans `journal.md`.
 | Le Fort I, BSSO | Identique | 6 | `ortho_osteotomy.py`, `ortho_movement.py` | à essayer |
 | BSSO : points orange en haut et au bord inférieur ; entre les deux, le trait passe au milieu de l'épaisseur de l'os | Simplifié | 6 | Demande du chirurgien (2026-12-29) | à essayer |
 | Aperçu du trait de Le Fort et de BSSO sous la souris | Simplifié | 6 | Demande du chirurgien (2026-12-29) | à essayer |
-| Occlusion, ressorts, assise | Identique | 6 | `occlusion*.py` | à essayer |
+| Occlusion, ressorts, assise | Remplacé | 6 | `occlusion*.py` ; demande du chirurgien (2026-12-30) : le plus de contact, stable, surplomb positif ; `essais/occlusion_seule`, journal, section Y | à essayer |
+| Surplomb horizontal et vertical des incisives, affiché après l'assise | Simplifié | 6 | Demande du chirurgien (2026-12-30) | à essayer |
+| Traits proposés à partir des dents seules, sans gencive ni palais (occlusion et modèles) | Remplacé | 4 et 6 | Demande du chirurgien (2026-12-30) ; `essais/occlusion_seule` | à essayer |
 | Occlusion segmentaire, report sur l'os | Identique | 6 | `occlusion_segments.py`, `bony_segments.py` | à essayer |
 | Occlusion validée, mandibule qui suit le Le Fort | Identique | 6 | `occlusion_record.py`, `mandible_snap.py` | à essayer |
 | Rotation condylienne ; l'os se tire comme une poignée | Identique | 6 | `condyle.py` | à essayer |

@@ -42,6 +42,7 @@ pub const BONY_MAKER: &str = "Montage occlusal: os";
 
 // --- The arch seen flat
 
+#[derive(Clone)]
 pub struct Frame { pub origin: DVec3, pub anterior: DVec3, pub left: DVec3, pub occlusal: DVec3 }
 impl Frame {
     /// (left, anterior) and the height towards the cusps.
@@ -172,13 +173,16 @@ impl Setup {
 
     fn new(mesh: Mesh, crown: &[f32], teeth: Option<&Mesh>, incisor: Option<DVec3>, up: DVec3) -> Result<Setup, String> {
         let is = |i: usize| crown.len() != mesh.verts.len() || crown[i] > 0.5;
+        // The teeth read on the scan itself; the crowns painted for the registration, when the scan does not say.
+        let row = crate::row::of(&mesh, up);
+        let is = |i: usize| row.as_ref().map_or_else(|| is(i), |r| r.crown[i]);
         let (mut c, mut gum) = (vec![], vec![]);
         for (i, v) in mesh.verts.iter().enumerate() { if is(i) { c.push(v.as_dvec3()) } else { gum.push(v.as_dvec3()) } }
         if c.len() < 1000 { return Err("Trop peu de couronnes sur cette empreinte pour trouver les dents".into()); }
-        let f = frame(&c, &gum, up, incisor);
+        let f = row.as_ref().map_or_else(|| frame(&c, &gum, up, incisor), |r| r.frame.clone());
         let flat = |m: &Mesh, keep: &dyn Fn(usize) -> bool| { let mut p = Points { flat: vec![], normal: vec![] }; for (i, (v, n)) in m.verts.iter().zip(m.normals()).enumerate() { if keep(i) { p.flat.push(f.flat(v.as_dvec3())); let n = n.as_dvec3(); p.normal.push(DVec2::new(n.dot(f.left), n.dot(f.anterior))); } } p };
         let scan = flat(&mesh, &is);
-        let (curve, s) = arch_curve(&scan.flat.iter().map(|x| x.0).collect::<Vec<_>>());
+        let (curve, s) = row.as_ref().map_or_else(|| arch_curve(&scan.flat.iter().map(|x| x.0).collect::<Vec<_>>()), |r| (r.curve.clone(), r.s.clone()));
         if curve.len() < 40 { return Err("La forme de l'arcade n'a pas été reconnue".into()); }
         let n = curve.len();
         let tangent = tangents(&curve, SEG_TANGENT_SPAN);
@@ -186,7 +190,8 @@ impl Setup {
         let mut signal = vec![walls(&curve, &tangent, &scan, &scan.flat, SEG_ROOT_DEPTH)];
         if let Some(t) = &t { signal.push(walls(&curve, &tangent, t, &scan.flat, SEG_ROOT_DEPTH)); }
         let m = (0..n).min_by(|a, b| { let v = |i: &usize| curve[*i].x.abs() + if curve[*i].y < 0.0 { 1000.0 } else { 0.0 }; v(a).total_cmp(&v(b)) }).unwrap();
-        let found = contacts(&s, &signal, s[m]);
+        let found = row.as_ref().map_or_else(|| contacts(&s, &signal, s[m]), |r| r.between.iter().map(|b| b.s).collect());
+        let turn: Vec<f64> = row.as_ref().map_or_else(|| vec![0.0; found.len()], |r| r.between.iter().map(|b| b.turn).collect());
         let front: Vec<f64> = scan.flat.iter().filter(|(q, _)| q.x.abs() < SEG_MIDLINE_BAND && q.y > 0.0).map(|x| x.0.y).collect();
         let stop = if front.is_empty() { curve[m].y - 8.0 } else { front.into_iter().fold(f64::MAX, f64::min) } - SEG_STOP_BEHIND;
         let mut out = Setup { near: Cloud::new(curve.iter().map(|q| flat3(*q)).collect()), inner: DVec2::new(0.0, curve.iter().map(|q| q.y).sum::<f64>() / n as f64), mid: s[m], frame: f, curve, tangent, s, stop, cuts: vec![], mesh, lines: vec![], midline: vec![] };
@@ -198,7 +203,7 @@ impl Setup {
         let roots: Option<Vec<DVec3>> = teeth.map(|t| t.verts.iter().map(|v| v.as_dvec3()).collect());
         let ends: Vec<f64> = std::iter::once(out.s[0]).chain(found.iter().copied()).chain([out.s[n - 1]]).collect();
         let axes: Vec<DVec3> = roots.as_ref().map_or_else(|| vec![out.frame.occlusal; ends.len() - 1], |t| out.long_axes(t, &ends));
-        out.cuts = found.iter().enumerate().map(|(k, at)| out.cut(*at, axes[k] + axes[k + 1], &middle, roots.as_deref())).collect();
+        out.cuts = found.iter().enumerate().map(|(k, at)| out.cut(*at, turn[k], axes[k] + axes[k + 1], &middle, roots.as_deref())).collect();
         out.midline = out.midline_drawing(false);
         out.lines = out.cuts.par_iter().map(|c| out.drawing(c)).collect();
         Ok(out)
@@ -217,12 +222,13 @@ impl Setup {
         }).collect()
     }
 
-    fn cut(&self, at: f64, axis: DVec3, middle: &[f64], roots: Option<&[DVec3]>) -> Cut {
+    fn cut(&self, at: f64, turn: f64, axis: DVec3, middle: &[f64], roots: Option<&[DVec3]>) -> Cut {
         let i = self.s.partition_point(|x| *x < at).min(self.s.len() - 1);
-        let (p, t) = (self.curve[i], self.tangent[i]);
+        let (p, t) = (self.curve[i] + self.tangent[i] * (at - self.s[i]), self.tangent[i]);
         let left = at > self.mid;
         let away = if left { t } else { -t };
-        let u = if t.perp().dot(self.inner - p) < 0.0 { -t.perp() } else { t.perp() };
+        let u = DVec2::from_angle(-turn).rotate(t.perp());
+        let u = if u.dot(self.inner - p) < 0.0 { -u } else { u };
         let point = self.frame.at(p, middle[i]);
         let b = axis.normalize();
         let mut across = self.frame.dir(u);
@@ -504,7 +510,7 @@ pub fn seat(case: &mut Case, id: Id, curve: bool, p: &Progress) -> Result<String
         share: if springs.is_empty() { 0.0 } else { SEG_CURVE_SHARE }, springs,
         hold: (h > 0.0 && h < 0.999).then(|| (SEG_HOLD_STIFFNESS * h / (1.0 - h), o.pose.matrix3)),
         free: (h >= 0.999).then(|| (3..6).map(|i| std::array::from_fn(|k| (k == i) as u8 as f64)).collect()),
-        obstacles,
+        obstacles, open: None,
     };
     let mut pose = o.pose;
     job.clear(&mut pose);
@@ -532,6 +538,8 @@ pub fn seat(case: &mut Case, id: Id, curve: bool, p: &Progress) -> Result<String
         if d >= deep { break; }
         (pose, ok, deep) = (other, fine, d);
     }
+    // Already in a better place than the one found: it stays there.
+    if !curve { let (was, now) = (job.contact(&o.pose), job.contact(&pose)); if was.1 <= OCC_LIMIT_MARGIN && was.0 > now.0 { (pose, ok) = (o.pose, true); } }
     let angle = turned(&pose.matrix3, &o.pose.matrix3).length().to_degrees();
     let said = format!("{} assis en {steps} étapes : rotation {angle:.1}°, chevauchement max {:.2} mm{}", o.name, deep, if ok { "" } else { " ; pas tout à fait stable" }).replace('.', ",");
     case.get_mut(id).unwrap().pose = pose;
@@ -655,6 +663,7 @@ mod tests {
         let (c, at) = case();
         let s = setup(&c).unwrap();
         assert!(s.frame.anterior.dot(-DVec3::Y) > 0.99 && s.frame.left.dot(DVec3::X) > 0.99 && s.frame.occlusal.dot(-DVec3::Z) > 0.99);
+        for p in &at { let c = s.cuts.iter().min_by(|a, b| a.point.distance(*p).total_cmp(&b.point.distance(*p))).unwrap(); assert!((*p - c.point).dot(c.normal).abs() < 0.1, "{}", (*p - c.point).dot(c.normal)); }
         for p in &at { let near = s.cuts.iter().map(|c| c.point.truncate().distance(p.truncate())).fold(f64::MAX, f64::min); assert!(near < 1.0, "{p} {near} {}", s.cuts.len()); }
         assert_eq!(s.cuts.len(), 13);
         assert_eq!(s.cuts.iter().filter(|c| c.central).count(), 1);
@@ -679,7 +688,7 @@ mod tests {
         assert!((sum - area).abs() < 1e-3 * area, "{sum} {area}");
         // Cut clean on the midline: neither half passes it.
         let line = |k: usize, f: fn(f32, f32) -> f32| c.get(ids[k]).unwrap().mesh.verts.iter().filter(|v| v.y > 5.0).map(|v| v.x).reduce(f);
-        if let (Some(a), Some(b)) = (line(0, f32::max), line(2, f32::min)) { assert!(a < 0.05 && b > -0.05, "{a} {b}"); }
+        if let (Some(a), Some(b)) = (line(0, f32::max), line(2, f32::min)) { assert!(a < b + 0.01 && a.abs() < 0.2, "{a} {b}"); }
         // From the right (-X) to the left, the middle one anterior, neighbours sharing a contact.
         let x: Vec<f64> = ids.iter().map(|i| c.get(*i).unwrap().center().x).collect();
         assert!(x[0] < -5.0 && x[2] > 5.0);

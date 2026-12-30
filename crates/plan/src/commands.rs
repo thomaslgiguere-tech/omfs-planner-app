@@ -105,7 +105,7 @@ pub static ALL: &[Command] = commands! {
     "spring_delete" "Supprimer un ressort" "key" |c, _, a| { let k = a.text("key")?; c.occlusion.springs.retain(|s| s.key != k); Ok(String::new()) };
     "seat" "Asseoir l'occlusion" "from_here" |c, p, a| occlusion::seat(c, a.flag("from_here"), &mut vec![], p);
     "seat_start" "Position de départ" "" |c, _, _| { occlusion::back_to_start(c); Ok(String::new()) };
-    "overlap" "Chevauchement" "" |c, _, _| { let o = occlusion::overlap(c).ok_or("Choisissez les deux empreintes")?; Ok(format!("Antérieur {:.2} mm, postérieur {:.2} mm ; contact droit {:.0}, avant {:.0}, gauche {:.0} mm²", o.deepest[0], o.deepest[1], o.areas[0], o.areas[1], o.areas[2])) };
+    "overlap" "Chevauchement" "" |c, _, _| { let o = occlusion::overlap(c).ok_or("Choisissez les deux empreintes")?; Ok(format!("Antérieur {:.2} mm, postérieur {:.2} mm ; contact droit {:.0}, avant {:.0}, gauche {:.0} mm²{}", o.deepest[0], o.deepest[1], o.areas[0], o.areas[1], o.areas[2], o.incisors.map_or(String::new(), |[h, v]| format!(" ; surplomb horizontal {h:.1} mm, vertical {v:.1} mm")))) };
     "teeth_cuts" "Traits entre les dents" "choose (numéros à cocher ou décocher, de 0, depuis la droite du patient)" |c, _, a| {
         let s = segments::setup(c)?;
         for k in a.0.get("choose").list().iter().filter_map(|j| j.num()) { segments::toggle(c, s.cuts.get(k as usize).ok_or("numéro de trait inconnu")?.s)?; }

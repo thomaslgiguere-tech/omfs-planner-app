@@ -253,7 +253,7 @@ fn seating_box(app: &mut App, ui: &mut Panel, up: Id, low: Id) {
     let free = app.job.is_none();
     if !registration::frozen(app.case(), up) { bad(ui, "Arcade du haut non recalée sur le CBCT : l'assise la pose sur le bas, mais son déplacement n'est pas encore celui du maxillaire"); }
     ui.horizontal(|ui| {
-        ui.label("Ressorts (3 paires ou plus)");
+        ui.label(format!("Ressorts ({} paires ou plus)", occlusion::springs_needed(app.case())));
         if eye(ui, app.ui.more.bite.springs).clicked() { app.ui.more.bite.springs ^= true; app.redraw(); }
     });
     let ends: Vec<(String, Option<f64>)> = occlusion::ends(app.case()).into_iter().map(|(k, a, b)| (k.to_string(), b.map(|b| a.distance(b)))).collect();
@@ -297,7 +297,7 @@ fn seating_box(app: &mut App, ui: &mut Panel, up: Id, low: Id) {
     app.number(ui, "Antérieur", fine(0.0, 1.0), |c| c.occlusion.anterior, |c, v| c.occlusion.anterior = v);
     app.number(ui, "Postérieur", fine(0.0, 1.0), |c| c.occlusion.posterior, |c, v| c.occlusion.posterior = v);
     if !occlusion::zone_ready(app.case()) { bad(ui, "Sans les deux ressorts canins, la limite postérieure s'applique à toute l'arcade"); }
-    if ui.add_enabled_ui(free && app.case().occlusion.full() >= 3, |ui| big(ui, "Asseoir l'occlusion")).inner.clicked() { app.seat(false); }
+    if ui.add_enabled_ui(free && app.case().occlusion.full() >= occlusion::springs_needed(app.case()), |ui| big(ui, "Asseoir l'occlusion")).inner.clicked() { app.seat(false); }
     if ui.add_enabled(free, Button::new("Reprendre d'ici")).on_hover_text("Seulement les derniers millimètres : l'arcade ferme et bascule, sans glisser. Une position ajustée à la main est gardée").clicked() { app.seat(true); }
     match occlusion::summary(app.case()) {
         None => good(ui, "Arcade du haut : position de départ"),
@@ -320,6 +320,9 @@ fn overlap_box(app: &mut App, ui: &mut Panel) {
         if o.max() > 3.0 { bad(ui, "Vérifier : normales inversées, ou arcades l'une dans l'autre ?"); }
         else if o.max() > params::OCC_OVERLAP_MAX { bad(ui, comma(format!("Au-delà de {} mm : meulage important", params::OCC_OVERLAP_MAX))); }
         else if o.max() > params::OCC_OVERLAP_RARE { bad(ui, comma(format!("Plus de {} mm : au-delà du meulage habituel", params::OCC_OVERLAP_RARE))); }
+        if let Some([h, v]) = o.incisors {
+            for (name, d) in [("horizontal", h), ("vertical", v)] { ui.scope(|ui| mark(ui, d > 0.0, comma(format!("Surplomb {name} : {d:.1} mm")))).response.on_hover_text("Entre les bords des incisives centrales du haut et du bas"); }
+        }
         ui.label("Surface de contact (mm²)");
         ui.horizontal(|ui| for (n, a) in ["D", "Ant", "G"].iter().zip(o.areas) { sign(ui, Some(a >= params::OCC_TRIPOD_MIN_AREA)); ui.label(format!("{n} {a:.0}")); });
         if o.tripod() { good(ui, "Tripode stable"); } else { bad(ui, "Pas de tripode : contacts manquants"); }

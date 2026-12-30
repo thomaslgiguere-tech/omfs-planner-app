@@ -283,6 +283,33 @@ pub const OCC_FINISH_ITERATIONS: usize = 30;
 pub const OCC_FINISH_BAND: f64 = 1.0;
 /// mm: one vertex per cube this size is enough for the overlap limits
 pub const OCC_FINISH_SPACING: f64 = 0.2;
+/// mm: once the arches are close, only gaps about this wide pull, narrower and narrower: contacts, not the average gap
+pub const OCC_CONTACT_WIDTHS: [f64; 3] = [1.5, 0.8, 0.4];
+/// share of their pull the springs keep for the last tenths: they bring the arch, the intercuspation finishes
+pub const OCC_FINISH_SPRINGS: f64 = 0.05;
+/// mm and degrees around the place the springs give: other places tried (forward, sideways, turned)
+/// springs needed when the rows of teeth are read on the scans (the canines, for example); 3 otherwise
+pub const OCC_MIN_SPRINGS: usize = 2;
+pub const OCC_TRY_FORWARD: [f64; 3] = [0.0, -1.5, 1.5];
+pub const OCC_TRY_SIDE: [f64; 3] = [0.0, -1.2, 1.2];
+pub const OCC_TRY_TURN: [f64; 3] = [0.0, -2.0, 2.0];
+/// how many of them are finished
+pub const OCC_FINALISTS: usize = 4;
+/// mm and degrees: small motions tried around the best place, and how many times over
+pub const OCC_NUDGE: f64 = 0.6;
+pub const OCC_NUDGE_TURN: f64 = 1.2;
+pub const OCC_NUDGE_ROUNDS: usize = 2;
+/// mm and times: wedged past the overlap allowed, the arch is lifted this much more and closed again
+pub const OCC_LIFT: f64 = 0.2;
+pub const OCC_LIFTS: usize = 3;
+/// mm the upper arch starts above the lower one's edges and cusps
+pub const OCC_START_ABOVE: f64 = 1.0;
+/// mm: a place whose springs end this long is worth much less
+pub const OCC_SPRING_TRUST: f64 = 1.5;
+/// degrees: the two rows of teeth never lean on each other more than this
+pub const OCC_MAX_LEAN: f64 = 20.0;
+/// mm: usual horizontal and vertical overlap of the incisors, where the arches start without springs
+pub const OCC_USUAL_OVERLAP: [f64; 2] = [2.0, 2.0];
 /// the seating is computed first, then played back at this frame rate
 pub const OCC_PLAYBACK_FPS: usize = 60;
 /// mm per frame (and OCC_PLAYBACK_DEG degrees): even speed of the playback
@@ -692,6 +719,38 @@ pub const INTERMEDIATE_COLOURS: [[f32; 4]; 2] = [[0.95, 0.9, 0.75, 1.0], [0.7, 0
 pub const INTERMEDIATE_GHOST_COLOUR: [f32; 4] = [0.75, 0.75, 0.75, 0.25];
 /// mm searched either side of the midline for the contact between the centrals
 pub const SEG_MIDLINE_SEARCH: f64 = 2.0;
+/// mm: cell of the height map in which the row of teeth is read
+pub const ROW_CELL: f64 = 0.2;
+/// mm below the highest cusps still looked at for the edges and cusps (tilt, curve of Spee, worn teeth)
+pub const ROW_SPREAD: f64 = 7.0;
+/// share of the arch's depth, from its back, where its inside is looked at from
+pub const ROW_INSIDE: f64 = 0.25;
+/// mm: depth of an edge or a cusp tip
+pub const ROW_TIP: f64 = 1.5;
+/// mm: edges and cusps farther than this from their common plane do not decide it
+pub const ROW_LEVEL: f64 = 2.5;
+/// mm: smoothing of the line through the edges and cusps
+pub const ROW_SMOOTH: f64 = 3.0;
+/// mm: a row shorter than this is not an arch
+pub const ROW_SHORTEST: f64 = 40.0;
+/// mm: height of the crowns read below the edges and cusps, and half width of the row
+pub const ROW_BAND: f64 = 4.0;
+pub const ROW_CROSS: f64 = 6.0;
+/// mm²: a contact is a dip at least this deep in the section of the crowns; less between thin teeth
+pub const ROW_DIP: f64 = 2.0;
+pub const ROW_DIP_THIN: f64 = 0.4;
+/// mm²: section of the crowns under which teeth are thin (incisors)
+pub const ROW_THIN: f64 = 14.0;
+/// mm: a last tooth is at least this wide; and, unless as wide as a molar, it has cusps: the gum behind is smooth
+pub const ROW_LAST_TOOTH: f64 = 7.5;
+pub const ROW_WIDE_TOOTH: f64 = 11.0;
+pub const ROW_RELIEF: f64 = 0.45;
+/// mm: the contact this close to the axis of symmetry is the midline
+pub const ROW_MIDLINE: f64 = 4.0;
+/// fewer contacts than this: the row was not read
+pub const ROW_MIN_CONTACTS: usize = 4;
+/// mm along the arch from the midline to behind the canine: 15 to 30, else it is another contact
+pub const ROW_CANINE: std::ops::Range<f64> = 15.0..30.0;
 /// mm between the arch curve's stations
 pub const SEG_STEP: f64 = 0.25;
 /// mm: half thickness of the slab across the arch read at each station

@@ -254,3 +254,14 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **178.** Prudent exprès : dans le doute, il dit « deviné ». L'entrée du canal, en haut, est dite « devinée » même quand elle se voit, parce que l'os y est ouvert.
 - [ ] **179.** Dans un os très poreux, un bout deviné peut passer pour lu par hasard (jusqu'à 7 % sur des images inventées). « Lu » ne veut pas dire « exact ».
 - [ ] **180.** Pas encore branché : la BSSO et les vis n'affichent pas la mention. À dire si ce serait utile.
+
+## Y. Traits entre les dents et assise de l'occlusion (2026-12-30)
+
+- [ ] **181.** Les traits proposés lisent maintenant les dents elles-mêmes, sans gencive ni palais : 25 contacts sur 25, aucun trait de trop, sur les deux arcades données par le chirurgien (`essais/occlusion_seule`). Même lecture dans « Assise de l'occlusion » et dans « Modèle imprimé ».
+- [ ] **182.** Réglé sur quatre arcades seulement. À essayer : dent absente, couronne, appareil orthodontique complet, dent très chevauchée.
+- [ ] **183.** L'assise demande deux ressorts, par exemple les deux canines, au lieu de trois. Trois restent nécessaires si les dents ne sont pas reconnues.
+- [ ] **184.** L'arcade part à plat et ne bascule plus. Parmi plusieurs départs, elle garde la place qui a le plus de contact, à droite, à l'avant et à gauche.
+- [ ] **185.** « Surplomb horizontal » et « Surplomb vertical » sont affichés sous « Chevauchement », de bord à bord des incisives centrales. À dire si cette façon de mesurer convient. Aucune valeur visée n'est imposée, seulement qu'ils soient positifs ; le départ sans indication est à 2 et 2 mm.
+- [ ] **186.** Une classe III ou un bout à bout voulu : l'assise cherche un surplomb positif et s'y opposera. Passer par « Ajuster le haut », puis « Reprendre d'ici ».
+- [ ] **187.** Reste à mieux faire : jusqu'à 1,6 mm d'écart aux molaires avec des clics à 1 mm près, 2,6 mm avec des clics à 2 mm.
+- [ ] **188.** Un segment déjà bien en contact reste en place si l'application ne trouve pas mieux.

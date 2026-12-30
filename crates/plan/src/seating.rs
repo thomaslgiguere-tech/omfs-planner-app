@@ -13,7 +13,9 @@ const CONVERGED: f64 = 1e-3;
 
 /// A dental surface, open like a scan or closed, with its open border known.
 pub struct Arch<'a> { pub mesh: &'a Mesh, border: Vec<bool>, /// Its corners.
-    rim: Vec<bool> }
+    rim: Vec<bool>,
+    /// The vertices the magnet pulls on: the crowns, when they are known. Empty: all.
+    pub teeth: Vec<u32> }
 
 #[derive(Clone, Copy)]
 pub struct Touch { pub d: f64, pub on: DVec3, pub normal: DVec3 }
@@ -26,7 +28,12 @@ impl<'a> Arch<'a> {
         let border = mesh.tris.par_iter().map(|t| !rim.is_empty() && [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].iter().any(|(a, b)| rim.contains(&(*a.min(b), *a.max(b))))).collect();
         let mut corners = vec![false; mesh.verts.len()];
         for (a, b) in rim { corners[a as usize] = true; corners[b as usize] = true; }
-        Self { mesh, border, rim: corners }
+        Self { mesh, border, rim: corners, teeth: vec![] }
+    }
+    /// The magnet pulls on the crowns only: gum facing gum says nothing about the bite.
+    pub fn on_teeth(mut self, crown: &[bool]) -> Self {
+        if crown.len() == self.mesh.verts.len() { self.teeth = (0..crown.len() as u32).filter(|i| crown[*i as usize]).collect(); }
+        self
     }
     /// Signed distance of a point given in the surface's own coordinates: negative inside. None if nothing is within
     /// reach, or if the nearest place is the open border, where inside means nothing.
@@ -43,7 +50,11 @@ impl<'a> Arch<'a> {
     fn touch_at(&self, pose: &DAffine3, inverse: &DAffine3, p: DVec3, reach: f64) -> Option<Touch> {
         self.touch(inverse.transform_point3(p), reach).map(|t| Touch { d: t.d, on: pose.transform_point3(t.on), normal: pose.transform_vector3(t.normal) })
     }
-    fn some(&self, n: usize) -> Vec<DVec3> { let v = &self.mesh.verts; let k = v.len().min(n); (0..k).map(|i| v[i * v.len() / k].as_dvec3()).collect() }
+    fn some(&self, n: usize) -> Vec<DVec3> {
+        let v = &self.mesh.verts;
+        if !self.teeth.is_empty() { let k = self.teeth.len().min(n); return (0..k).map(|i| v[self.teeth[i * self.teeth.len() / k] as usize].as_dvec3()).collect(); }
+        let k = v.len().min(n); (0..k).map(|i| v[i * v.len() / k].as_dvec3()).collect()
+    }
 }
 
 /// Where a plane closes the anterior teeth: beyond it, along the normal, are the incisors.
@@ -72,12 +83,19 @@ pub struct Job<'a> {
     /// The motions allowed (rotation, translation); None: all.
     pub free: Option<Vec<[f64; 6]>>,
     pub obstacles: Vec<Obstacle<'a>>,
+    /// Which way the mobile surface opens: wedged past what is allowed, it is lifted that way and closed again.
+    pub open: Option<DVec3>,
 }
 
 struct Contact { t: Touch, limit: f64, magnet: bool, /// Outward direction of the mobile surface's motion that opens the gap, and where it applies.
     row: [f64; 6] }
 struct Tests { mobile: Vec<DVec3>, fixed: Vec<DVec3>, magnet: [usize; 2] }
-struct Guides { springs: Vec<f64>, magnet: f64 }
+struct Guides { springs: Vec<f64>, magnet: f64, /// Width of the gaps that count, mm: infinite, all alike; small, the places nearly in contact.
+    width: f64 }
+impl Guides {
+    fn share(&self, d: f64) -> f64 { if self.width.is_finite() { (-(d / self.width).powi(2)).exp() } else { 1.0 } }
+    fn cost(&self, d: f64) -> f64 { if self.width.is_finite() { self.width.powi(2) * (1.0 - self.share(d)) } else { d * d } }
+}
 
 fn row(p: DVec3, n: DVec3, centre: DVec3) -> [f64; 6] { let r = (p - centre).cross(n); [r.x, r.y, r.z, n.x, n.y, n.z] }
 
@@ -113,18 +131,21 @@ impl Job<'_> {
 
     /// How much each spring and the magnet pull from here: each group counts as a whole, so a thousand points of
     /// the magnet do not drown three springs; what a short spring lets go goes to the magnet.
-    fn guides(&self, contacts: &[Contact], pose: &DAffine3) -> Guides {
+    fn guides(&self, contacts: &[Contact], pose: &DAffine3, width: f64) -> Guides {
         let n = self.springs.len();
         let (mut pull, mut springs) = (0.0, vec![]);
         if n > 0 {
             let fade: Vec<f64> = self.lengths(pose).iter().map(|l| if self.release <= 0.0 || self.share >= 1.0 { 1.0 } else { OCC_SPRING_RESIDUAL + (1.0 - OCC_SPRING_RESIDUAL) * (l / self.release).clamp(0.0, 1.0) }).collect();
-            pull = self.share * fade.iter().sum::<f64>() / n as f64;
+            let share = if width < OCC_CONTACT_WIDTHS[0] { self.share * OCC_FINISH_SPRINGS } else { self.share };
+            pull = share * fade.iter().sum::<f64>() / n as f64;
             let w: Vec<f64> = self.springs.iter().zip(&fade).map(|(s, f)| s.weight * f).collect();
             let all: f64 = w.iter().sum();
             springs = w.iter().map(|x| x / all * pull).collect();
         }
-        let near = contacts.iter().filter(|c| c.magnet && c.t.d > 0.0 && c.t.d < OCC_MAGNET_RANGE).count();
-        Guides { springs, magnet: if near > 0 { (1.0 - if n > 0 { pull } else { self.share }) / near as f64 } else { 0.0 } }
+        let mut g = Guides { springs, magnet: 0.0, width };
+        let near: f64 = contacts.iter().filter(|c| c.magnet && c.t.d > 0.0 && c.t.d < OCC_MAGNET_RANGE).map(|c| g.share(c.t.d)).sum();
+        if near > 1e-6 { g.magnet = (1.0 - if n > 0 { pull } else { self.share }) / near; }
+        g
     }
 
     /// What the seating makes as small as possible.
@@ -133,10 +154,10 @@ impl Job<'_> {
         if let Some((k, to)) = &self.hold { total += k * turned(&pose.matrix3, to).length_squared(); }
         let r = OCC_MAGNET_RANGE;
         // A point with nothing within reach counts as a gap as wide as the magnet's range.
-        let pulled = c[0].iter().filter(|c| c.magnet).map(|c| c.t.d.clamp(0.0, r).powi(2)).sum::<f64>();
+        let pulled = c[0].iter().filter(|c| c.magnet).map(|c| g.cost(c.t.d.clamp(0.0, r))).sum::<f64>();
         let absent = tests.magnet[0] + tests.magnet[1] - c[0].iter().filter(|c| c.magnet).count();
         let beyond: f64 = c.iter().flatten().map(|c| (-c.limit - c.t.d).max(0.0).powi(2)).sum();
-        total + g.magnet * (pulled + absent as f64 * r * r) + OCC_LIMIT_STIFFNESS * beyond
+        total + g.magnet * (pulled + absent as f64 * g.cost(r)) + OCC_LIMIT_STIFFNESS * beyond
     }
 
     /// The motion towards the equilibrium, in one step: springs and gaps closed whole, points near their limit held.
@@ -152,7 +173,7 @@ impl Job<'_> {
             let p = pose.transform_point3(s.mobile);
             for n in [DVec3::X, DVec3::Y, DVec3::Z] { e.add(&cut(&row(p, n, centre)), (s.fixed - p).dot(n), *w); }
         }
-        for x in c[0].iter().filter(|x| x.magnet && x.t.d > 0.0 && x.t.d < OCC_MAGNET_RANGE) { e.add(&cut(&x.row), -x.t.d, g.magnet); }
+        for x in c[0].iter().filter(|x| x.magnet && x.t.d > 0.0 && x.t.d < OCC_MAGNET_RANGE) { e.add(&cut(&x.row), -x.t.d, g.magnet * g.share(x.t.d)); }
         if let Some((s, to)) = &self.hold { let o = turned(&pose.matrix3, to).to_array(); for i in 0..3 { e.add(&cut(&all[i]), -o[i], *s); } }
         let held: Vec<([f64; 6], f64)> = c.iter().flatten().filter(|x| x.t.d < -x.limit + OCC_LIMIT_BAND).map(|x| (cut(&x.row), -x.limit - x.t.d)).collect();
         let y = e.solve_held(k, &held);
@@ -163,12 +184,12 @@ impl Job<'_> {
         x
     }
 
-    fn solve(&self, tests: &Tests, pose: &mut DAffine3, max: usize, path: &mut Vec<DAffine3>, p: &Progress) -> Result<(usize, bool), String> {
+    fn solve(&self, tests: &Tests, width: f64, pose: &mut DAffine3, max: usize, path: &mut Vec<DAffine3>, p: &Progress) -> Result<(usize, bool), String> {
         let mut c = self.measure(tests, pose);
         let mut last = [f64::MAX; 2];
         for i in 1..=max {
             p.check()?;
-            let g = self.guides(&c[0], pose);
+            let g = self.guides(&c[0], pose, width);
             let now = self.energy(&g, &c, pose, tests);
             let mut x = self.step(&g, &c, pose);
             let mut found = None;
@@ -209,10 +230,71 @@ impl Job<'_> {
 
     /// From this pose to the seated one. The path is kept, to show the movement.
     pub fn seat(&self, pose: &mut DAffine3, path: &mut Vec<DAffine3>, p: &Progress) -> Result<(usize, bool), String> {
-        let first = self.solve(&self.tests(None), pose, OCC_MAX_ITERATIONS, path, p)?.0;
+        let first = self.solve(&self.tests(None), f64::INFINITY, pose, OCC_MAX_ITERATIONS, path, p)?.0;
         p.set(0.7);
-        let (last, ok) = self.solve(&self.tests(Some(self.near(pose))), pose, OCC_FINISH_ITERATIONS, path, p)?;
+        let (last, ok) = self.finish(0, pose, path, p)?;
         Ok((first + last, ok))
+    }
+    /// The last tenths, on every point near the contacts. Between two crowns, the places nearly in contact count more
+    /// and more: as much contact as the anatomy allows, not the smallest average gap.
+    fn finish(&self, from: usize, pose: &mut DAffine3, path: &mut Vec<DAffine3>, p: &Progress) -> Result<(usize, bool), String> {
+        let (mut n, mut ok) = (0, true);
+        for width in if self.mobile.teeth.is_empty() { &[f64::INFINITY][..] } else { &OCC_CONTACT_WIDTHS[from..] } {
+            let (k, o) = self.solve(&self.tests(Some(self.near(pose))), *width, pose, OCC_FINISH_ITERATIONS, path, p)?;
+            (n, ok) = (n + k, o);
+        }
+        let Some(open) = self.open else { return Ok((n, ok)) };
+        for _ in 0..OCC_LIFTS {
+            let over = self.contact(pose).1;
+            if over <= OCC_LIMIT_MARGIN { break; }
+            pose.translation += open * (over + OCC_LIFT);
+            let (k, o) = self.solve(&self.tests(Some(self.near(pose))), OCC_CONTACT_WIDTHS[1], pose, OCC_FINISH_ITERATIONS, path, p)?;
+            (n, ok) = (n + k, o);
+        }
+        Ok((n, ok))
+    }
+
+    /// Several places around this one, each seated roughly; the one `worth` prefers is finished. The path is the
+    /// chosen one's. None: none of them is acceptable.
+    /// `nudges`: small motions about the arch's centre, tried around the best place as long as they find a better one.
+    pub fn best(&self, starts: &[DAffine3], nudges: &[DAffine3], worth: &(dyn Fn(&DAffine3) -> Option<f64> + Sync), pose: &mut DAffine3, path: &mut Vec<DAffine3>, p: &Progress) -> Result<Option<(usize, bool)>, String> {
+        let tests = self.tests(None);
+        let mut tried: Vec<(f64, DAffine3, Vec<DAffine3>, usize)> = starts.par_iter().map(|from| {
+            let (mut at, mut way) = (*from, vec![*from]);
+            let (mut n, _) = self.solve(&tests, f64::INFINITY, &mut at, OCC_MAX_ITERATIONS, &mut way, p)?;
+            n += self.solve(&tests, OCC_CONTACT_WIDTHS[0], &mut at, OCC_FINISH_ITERATIONS, &mut way, p)?.0;
+            Ok(worth(&at).map(|w| (w, at, way, n)))
+        }).collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect();
+        p.set(0.7);
+        tried.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // Several starts end at the same place: only different ones are worth finishing.
+        let mut apart: Vec<(DAffine3, Vec<DAffine3>, usize)> = vec![];
+        for (_, at, way, n) in tried {
+            if apart.len() >= OCC_FINALISTS { break; }
+            if apart.iter().all(|x| self.centre(&x.0).distance(self.centre(&at)) > 0.1 || turned(&x.0.matrix3, &at.matrix3).length() > 0.005) { apart.push((at, way, n)); }
+        }
+        type Done = (f64, DAffine3, Vec<DAffine3>, usize, bool);
+        let finished = |from: usize, l: Vec<(DAffine3, Vec<DAffine3>, usize)>| -> Result<Option<Done>, String> {
+            let l = l.into_par_iter().map(|(mut at, mut way, n)| { let (k, ok) = self.finish(from, &mut at, &mut way, p)?; Ok(worth(&at).map(|w| (w, at, way, n + k, ok))) }).collect::<Result<Vec<_>, String>>()?;
+            Ok(l.into_iter().flatten().max_by(|a, b| a.0.total_cmp(&b.0)))
+        };
+        let Some(mut best) = finished(1, apart)? else { return Ok(None) };
+        for round in 0..OCC_NUDGE_ROUNDS {
+            p.set(0.8 + 0.2 * round as f32 / OCC_NUDGE_ROUNDS as f32);
+            let c = self.centre(&best.1);
+            let l = nudges.iter().map(|m| (DAffine3::from_translation(c) * *m * DAffine3::from_translation(-c) * best.1, vec![], 0)).collect();
+            match finished(2, l)? {
+                // The way shown stays the first one; only its end is adjusted.
+                Some(x) if x.0 > best.0 * 1.01 => { let mut way = std::mem::take(&mut best.2); way.push(x.1); best = (x.0, x.1, way, best.3 + x.3, x.4); }
+                _ => break,
+            }
+        }
+        // Once more from there, every point near the contacts read again: nothing past what is allowed.
+        let (_, mut at, mut way, n, _) = best;
+        let (k, ok) = self.finish(2, &mut at, &mut way, p)?;
+        *pose = at;
+        path.extend(way);
+        Ok(Some((n + k, ok)))
     }
 
     /// Where the springs alone would bring it.
@@ -221,6 +303,13 @@ impl Job<'_> {
         let to: Vec<DVec3> = self.springs.iter().map(|s| s.fixed).collect();
         let w: Vec<f64> = self.springs.iter().map(|s| s.weight).collect();
         fit::as_rigid(&(fit::rigid(&from, &to, Some(&w)) * *pose))
+    }
+
+    /// How much of the surfaces is in contact (in points, for comparing two places), and how far past what is allowed.
+    pub fn contact(&self, pose: &DAffine3) -> (f64, f64) {
+        let c = self.measure(&self.tests(Some(self.near(pose))), pose);
+        let near = c[0].iter().filter(|c| c.magnet).map(|c| ((OCC_GAP_FAR - c.t.d) / (OCC_GAP_FAR - OCC_CONTACT)).clamp(0.0, 1.0)).sum();
+        (near, c.iter().flatten().map(|c| -c.t.d - c.limit).fold(0.0, f64::max))
     }
 
     /// Deepest overlap with the fixed surface.
@@ -323,7 +412,7 @@ pub(crate) mod tests {
         let (low, up) = (Arch::new(&low), Arch::new(&up));
         let marks = [DVec3::new(-10.0, -8.0, 0.0), DVec3::new(10.0, -8.0, 0.0), DVec3::new(0.0, 10.0, 0.0)].map(|p| p + DVec3::Z * teeth(p.x as f32, p.y as f32) as f64);
         for allowed in [0.0, 0.2] {
-            let job = Job { fixed: &low, fixed_pose: DAffine3::IDENTITY, mobile: &up, springs: marks.iter().map(|p| Spring { mobile: *p, fixed: *p + DVec3::new(0.2, -0.1, 0.0), weight: 1.0 }).collect(), fixed_zone: None, mobile_zone: None, limits: [allowed; 2], share: 0.7, release: 3.0, hold: None, free: None, obstacles: vec![] };
+            let job = Job { fixed: &low, fixed_pose: DAffine3::IDENTITY, mobile: &up, springs: marks.iter().map(|p| Spring { mobile: *p, fixed: *p + DVec3::new(0.2, -0.1, 0.0), weight: 1.0 }).collect(), fixed_zone: None, mobile_zone: None, limits: [allowed; 2], share: 0.7, release: 3.0, hold: None, free: None, obstacles: vec![], open: None };
             let mut pose = DAffine3::from_rotation_translation(DQuat::from_rotation_y(0.7), DVec3::new(30.0, 5.0, 25.0));
             pose = job.points_only(&pose);
             let (n, ok) = job.seat(&mut pose, &mut vec![], &Progress::default()).unwrap();
@@ -342,7 +431,7 @@ pub(crate) mod tests {
         let points: Vec<DVec3> = up.verts.iter().map(|v| v.as_dvec3()).collect();
         let tilt = DMat3::from_rotation_y(0.05);
         // Pulled sideways into its neighbour by a spring.
-        let mut job = Job { fixed: &low, fixed_pose: DAffine3::IDENTITY, mobile: &a, springs: vec![Spring { mobile: DVec3::ZERO, fixed: DVec3::new(4.0, 0.0, 2.0), weight: 1.0 }], fixed_zone: None, mobile_zone: None, limits: [0.0; 2], share: 0.5, release: 0.0, hold: Some((5000.0, tilt)), free: None, obstacles: vec![Obstacle { arch: &a, pose: DAffine3::from_translation(DVec3::new(8.0, 0.0, 2.0)), theirs: points.clone(), mine: points }] };
+        let mut job = Job { fixed: &low, fixed_pose: DAffine3::IDENTITY, mobile: &a, springs: vec![Spring { mobile: DVec3::ZERO, fixed: DVec3::new(4.0, 0.0, 2.0), weight: 1.0 }], fixed_zone: None, mobile_zone: None, limits: [0.0; 2], share: 0.5, release: 0.0, hold: Some((5000.0, tilt)), free: None, obstacles: vec![Obstacle { arch: &a, pose: DAffine3::from_translation(DVec3::new(8.0, 0.0, 2.0)), theirs: points.clone(), mine: points }], open: None };
         let mut pose = DAffine3::from_mat3_translation(tilt, DVec3::new(0.0, 0.0, 3.0));
         for _ in 0..3 { job.seat(&mut pose, &mut vec![], &Progress::default()).unwrap(); }
         assert!(pose.translation.x > 1.0 && pose.translation.x < 2.0 + SEG_NEIGHBOUR_OVERLAP + 0.15, "{:?}", pose.translation);

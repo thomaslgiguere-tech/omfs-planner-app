@@ -26,6 +26,7 @@ pub mod pieces;
 pub mod pins;
 pub mod plate;
 pub mod registration;
+pub mod row;
 pub mod seating;
 pub mod segments;
 pub mod section;

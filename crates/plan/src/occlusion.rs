@@ -2,6 +2,7 @@
 //! and the validated relation the bones then follow. Only positions change, never the shape of a scan.
 use crate::case::{Case, Id, Object, Shape, Zones};
 use crate::params::*;
+use crate::row::{self, Row};
 use crate::seating::{Arch, Job, Spring, Zone, in_zone, turned};
 use crate::segments::{self, Bony, Segment};
 use crate::{frame, movement, record, registration};
@@ -234,11 +235,98 @@ fn zone(m: &Mesh, right: Option<DVec3>, left: Option<DVec3>, margin: f64) -> Zon
 pub fn zones(case: &Case) -> [Zone; 2] {
     let Some((u, l)) = arches(case) else { return [None, None] };
     let at = |k: &str| case.occlusion.springs.iter().find(|p| p.key == k);
+    let full = |k: &str| at(k).is_some_and(|p| p.lower.is_some());
+    if !(full("CR") && full("CL")) && let Some((up, low)) = rows(case) { // no canine clicked: read on the scans
+        let one = |m: &Mesh, r: &Row| r.behind_canines().and_then(|[a, b]| zone(m, Some(a), Some(b), 0.0));
+        return [one(&u.mesh, &up), one(&l.mesh, &low)];
+    }
     [zone(&u.mesh, at("CR").map(|p| p.upper), at("CL").map(|p| p.upper), OCC_CANINE_ZONE_MARGIN), zone(&l.mesh, at("CR").and_then(|p| p.lower), at("CL").and_then(|p| p.lower), 0.0)]
 }
 pub fn zone_ready(case: &Case) -> bool { zones(case).iter().all(|z| z.is_some()) }
 
 fn at(pose: &DAffine3, z: Zone) -> Zone { z.map(|(o, n)| (pose.transform_point3(o), pose.transform_vector3(n))) }
+
+/// The rows of teeth of both scans, when both can be read.
+pub type Rows = (Arc<Row>, Arc<Row>);
+pub fn rows(case: &Case) -> Option<Rows> {
+    let (u, l) = arches(case)?;
+    let up = case.axes()[2];
+    Some((row::of(&u.mesh, u.pose.inverse().transform_vector3(up))?, row::of(&l.mesh, l.pose.inverse().transform_vector3(-up))?))
+}
+
+/// Pairs of points needed before seating: fewer when both rows of teeth are read.
+pub fn springs_needed(case: &Case) -> usize { if rows(case).is_some() { OCC_MIN_SPRINGS } else { 3 } }
+
+/// Horizontal and vertical overlap of the central incisors, edge to edge, mm: positive when the upper ones are in
+/// front of the lower ones, and cover them.
+pub fn incisors(rows: &Rows, up: &DAffine3, low: &DAffine3) -> [f64; 2] {
+    let d = up.transform_point3(rows.0.incisal) - low.transform_point3(rows.1.incisal);
+    [d.dot(low.transform_vector3(rows.1.frame.anterior)), -d.dot(low.transform_vector3(rows.1.frame.occlusal))]
+}
+
+/// Where the seating starts, the two rows of teeth known: facing each other, flat on each other, turned and slid as
+/// the springs ask. Springs alone would also tilt it, and three clicks almost in line can turn it over.
+fn facing(rows: &Rows, low: &DAffine3, springs: &[Spring]) -> DAffine3 {
+    let (u, l) = (&rows.0.frame, &rows.1.frame);
+    let (front, up) = (low.transform_vector3(l.anterior), low.transform_vector3(l.occlusal));
+    let turn = DMat3::from_cols(front.cross(-up), front, -up) * DMat3::from_cols(u.anterior.cross(u.occlusal), u.anterior, u.occlusal).transpose();
+    let [far, over] = OCC_USUAL_OVERLAP;
+    let (mut m, mut to) = (rows.0.incisal, low.transform_point3(rows.1.incisal) + front * far - up * over);
+    let mut angle = 0.0;
+    if !springs.is_empty() {
+        let all: f64 = springs.iter().map(|s| s.weight).sum();
+        m = springs.iter().map(|s| s.mobile * s.weight).sum::<DVec3>() / all;
+        to = springs.iter().map(|s| s.fixed * s.weight).sum::<DVec3>() / all;
+        let (mut sin, mut cos, mut wide) = (0.0, 0.0, 0.0f64);
+        for s in springs {
+            let (a, b) = (turn * (s.mobile - m), s.fixed - to);
+            let (a, b) = (a - up * a.dot(up), b - up * b.dot(up));
+            sin += s.weight * a.cross(b).dot(up);
+            cos += s.weight * a.dot(b);
+            wide = wide.max(a.length());
+        }
+        if wide > 5.0 { angle = f64::atan2(sin, cos); }
+    }
+    let turn = DMat3::from_axis_angle(up, angle) * turn;
+    let mut pose = DAffine3::from_mat3_translation(turn, to - turn * m);
+    // Just above the lower row, whatever height the clicks give.
+    let height = |r: &Row, p: &DAffine3| (0..r.curve.len()).map(|i| p.transform_point3(r.frame.at(r.curve[i], r.tops[i])).dot(up)).sum::<f64>() / r.curve.len() as f64;
+    pose.translation += up * (height(&rows.1, low) + OCC_START_ABOVE - height(&rows.0, &pose));
+    fit::as_rigid(&pose)
+}
+
+/// How good a place is: the contact it has, spread right, front and left, the springs kept short, and the upper
+/// incisors in front of the lower ones and over them.
+struct Judge<'a> { rows: &'a Rows, up: &'a Arch<'a>, low: DAffine3, springs: &'a [Spring], limits: [f64; 2], /// Points of the lower crowns: place, area, region.
+    points: Vec<(DVec3, f64, usize)> }
+impl<'a> Judge<'a> {
+    fn new(rows: &'a Rows, up: &'a Arch<'a>, l: &Object, zone: &Zone, springs: &'a [Spring], limits: [f64; 2]) -> Self {
+        let (r, area) = (&rows.1, areas(&l.mesh));
+        let points = l.mesh.verts.iter().enumerate().filter(|(i, _)| r.crown[*i]).step_by(3).map(|(i, v)| {
+            let (q, p) = (r.frame.flat2(v.as_dvec3()), l.world(*v));
+            let front = if zone.is_some() { in_zone(zone, p) } else { q.x.abs() < OCC_ANTERIOR_HALF_WIDTH && q.y > 0.0 };
+            (p, 3.0 * area[i], if front { 1 } else if q.x < 0.0 { 0 } else { 2 })
+        }).collect();
+        Self { rows, up, low: l.pose, springs, limits, points }
+    }
+    /// None: the rows of teeth lean on each other, or face the wrong way.
+    fn worth(&self, pose: &DAffine3) -> Option<f64> {
+        let axis = |r: &Row, p: &DAffine3| (p.transform_vector3(r.frame.occlusal), p.transform_vector3(r.frame.anterior));
+        let ((a, b), (c, d)) = (axis(&self.rows.0, pose), axis(&self.rows.1, &self.low));
+        if -a.dot(c) < OCC_MAX_LEAN.to_radians().cos() || b.dot(d) < 0.5 { return None; }
+        let back = pose.inverse();
+        let (mut by, mut deep) = ([0.0; 3], 0.0);
+        for (k, v, d) in self.points.par_iter().filter_map(|(p, area, k)| { let t = self.up.touch(back.transform_point3(*p), OCC_GAP_FAR)?; Some((*k, area * ((OCC_GAP_FAR - t.d) / (OCC_GAP_FAR - OCC_CONTACT)).clamp(0.0, 1.0), if t.d < -self.limits[(*k != 1) as usize] - OCC_LIMIT_MARGIN { *area } else { 0.0 })) }).collect::<Vec<_>>() { by[k] += v; deep += d; }
+        let all: f64 = by.iter().sum();
+        let least = by.iter().copied().fold(f64::MAX, f64::min);
+        let mut out = all * (0.5 + 0.5 * (3.0 * least / all.max(1e-9)).min(1.0));
+        let w: f64 = self.springs.iter().map(|s| s.weight).sum();
+        if w > 0.0 { out *= (-self.springs.iter().map(|s| s.weight * pose.transform_point3(s.mobile).distance_squared(s.fixed)).sum::<f64>() / w / (2.0 * OCC_SPRING_TRUST * OCC_SPRING_TRUST)).exp(); }
+        if incisors(self.rows, pose, &self.low).iter().any(|v| *v <= 0.0) { out *= 0.2; }
+        if deep > OCC_OVERLAP_MIN_AREA { out *= 0.5; } // past what is allowed
+        Some(out)
+    }
+}
 
 /// Seat the upper arch on the lower one. From here: only the last millimetres, the arch may close and tilt but not
 /// slide, so a place adjusted by hand is kept.
@@ -247,7 +335,9 @@ pub fn seat(case: &mut Case, from_here: bool, path: &mut Vec<DAffine3>, p: &Prog
     let o = &case.occlusion;
     if o.split() { return Err("L'arcade du haut est en segments : assoyez chaque segment, ou recollez-la d'abord".into()); }
     let springs: Vec<Spring> = o.springs.iter().filter_map(|s| Some(Spring { mobile: s.upper, fixed: l.pose.transform_point3(s.lower?), weight: if canine(&s.key) { o.canine_weight } else { 1.0 } })).collect();
-    let (up, low) = (Arch::new(&u.mesh), Arch::new(&l.mesh));
+    let rows = rows(case);
+    let (mut up, mut low) = (Arch::new(&u.mesh), Arch::new(&l.mesh));
+    if let Some(r) = &rows { (up, low) = (up.on_teeth(&r.0.crown), low.on_teeth(&r.1.crown)); }
     let mut free = None;
     if from_here {
         let near = u.mesh.verts.par_iter().step_by(20).any(|v| low.touch(l.pose.inverse().transform_point3(u.world(*v)), OCC_MAGNET_RANGE).is_some());
@@ -258,17 +348,37 @@ pub fn seat(case: &mut Case, from_here: bool, path: &mut Vec<DAffine3>, p: &Prog
         let across = (across - axis * across.dot(axis)).normalize();
         let front = axis.cross(across);
         free = Some(vec![[across.x, across.y, across.z, 0.0, 0.0, 0.0], [front.x, front.y, front.z, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, axis.x, axis.y, axis.z]]);
+    } else if rows.is_some() {
+        if springs.len() < OCC_MIN_SPRINGS { return Err("Placez au moins 2 ressorts, par exemple les deux canines".into()); }
     } else {
         if springs.len() < 3 { return Err("Placez au moins 3 paires de points".into()); }
         if spread(&springs.iter().map(|s| s.mobile).collect::<Vec<_>>()) < 3.0 { return Err("Points presque alignés : étalez-les, par exemple les incisives et les molaires des deux côtés".into()); }
     }
     let [uz, lz] = zones(case);
-    let job = Job { fixed: &low, fixed_pose: l.pose, mobile: &up, springs, fixed_zone: at(&l.pose, lz), mobile_zone: uz, limits: [o.anterior, o.posterior], share: o.spring_share / 100.0, release: o.spring_release, hold: None, free, obstacles: vec![] };
+    let job = Job { fixed: &low, fixed_pose: l.pose, mobile: &up, springs: springs.clone(), fixed_zone: at(&l.pose, lz), mobile_zone: uz, limits: [o.anterior, o.posterior], share: o.spring_share / 100.0, release: o.spring_release, hold: None, free, obstacles: vec![], open: rows.as_ref().map(|r| l.pose.transform_vector3(r.1.frame.occlusal)) };
     let mut pose = u.pose;
     path.push(pose);
     p.say("Assise de l'occlusion");
-    if !from_here { pose = job.points_only(&pose); path.push(pose); }
-    let (n, ok) = job.seat(&mut pose, path, p)?;
+    let mut done = None;
+    if !from_here && let Some(r) = &rows {
+        let judge = Judge::new(r, &up, l, &at(&l.pose, lz), &springs, [o.anterior, o.posterior]);
+        let first = facing(r, &l.pose, &springs);
+        let [front, high] = [r.1.frame.anterior, r.1.frame.occlusal].map(|v| l.pose.transform_vector3(v));
+        let c = first.transform_point3(u.mesh.center().as_dvec3());
+        let mut starts = vec![];
+        for f in OCC_TRY_FORWARD { for s in OCC_TRY_SIDE { for t in OCC_TRY_TURN {
+            starts.push(DAffine3::from_translation(c + front * f + front.cross(high) * s) * DAffine3::from_axis_angle(high, t.to_radians()) * DAffine3::from_translation(-c) * first);
+        } } }
+        let side = front.cross(high);
+        let mut nudges = vec![];
+        for k in [-1.0, 1.0] {
+            for v in [front, side] { nudges.push(DAffine3::from_translation(v * k * OCC_NUDGE)); }
+            for v in [high, front, side] { nudges.push(DAffine3::from_axis_angle(v, (k * OCC_NUDGE_TURN).to_radians())); }
+        }
+        done = job.best(&starts, &nudges, &|x| judge.worth(x), &mut pose, path, p)?;
+        if done.is_none() { return Err("Aucune place ne fait se toucher les dents : vérifiez les ressorts, et que l'arcade du haut et celle du bas ne sont pas inversées".into()); }
+    } else if !from_here { pose = job.points_only(&pose); path.push(pose); }
+    let (n, ok) = match done { Some(x) => x, None => job.seat(&mut pose, path, p)? };
     let id = u.id;
     hold_start(case, id);
     case.get_mut(id).unwrap().pose = pose;
@@ -304,6 +414,8 @@ pub struct Overlap {
     pub deepest: [f64; 2],
     /// Contact area on the lower arch, mm²: right, anterior, left.
     pub areas: [f64; 3],
+    /// Horizontal and vertical overlap of the central incisors, the arch in one piece and both rows of teeth read.
+    pub incisors: Option<[f64; 2]>,
 }
 impl Overlap {
     pub fn max(&self) -> f64 { self.deepest[0].max(self.deepest[1]) }
@@ -339,7 +451,7 @@ pub fn overlap(case: &Case) -> Option<Overlap> {
     let low = Arch::new(&l.mesh);
     let ups: Vec<(Arch, DAffine3, Zone, Option<bool>, Id)> = pieces.iter().map(|(o, a)| (Arch::new(&o.mesh), o.pose, if a.is_none() { at(&o.pose, uz) } else { None }, *a, o.id)).collect();
     let r = OCC_SEARCH_DISTANCE;
-    let mut out = Overlap::default();
+    let mut out = Overlap { incisors: if case.occlusion.split() { None } else { rows(case).map(|r| incisors(&r, &u.pose, &l.pose)) }, ..Default::default() };
     let mut deep: [Vec<(f64, f64)>; 2] = [vec![], vec![]];
     // The lower arch against the nearest upper piece.
     let area = areas(&l.mesh);
@@ -465,6 +577,54 @@ pub(crate) mod tests {
         assert!(overlap(&c).unwrap().tripod());
         back_to_start(&mut c);
         assert!(summary(&c).is_none());
+    }
+
+    /// Two rows of teeth, the upper one 2 mm outside, far from its place, turned and tilted.
+    fn two_rows() -> Case {
+        use crate::row::tests::{LOWER, UPPER, arch};
+        let mut c = Case::default();
+        // The patient's front is at -Y, the left at +X.
+        let l = c.add("Bas", Role::Scan, arch(22.0, &LOWER, None)).id;
+        let u = c.add("Haut", Role::Scan, arch(24.0, &UPPER, None)).id;
+        (c.occlusion.upper, c.occlusion.lower) = (Some(u), Some(l));
+        c.get_mut(l).unwrap().pose = DAffine3::from_rotation_z(std::f64::consts::PI);
+        c.get_mut(u).unwrap().pose = DAffine3::from_translation(DVec3::new(4.0, -6.0, 45.0)) * DAffine3::from_axis_angle(DVec3::new(0.6, -0.4, 0.7).normalize(), 0.35) * DAffine3::from_rotation_x(std::f64::consts::PI);
+        c
+    }
+    /// Points of the arches t mm from the midline (the patient's left is positive), clicked `off` mm beside.
+    fn spring(c: &mut Case, k: &str, up: f64, low: f64, off: [DVec3; 2]) {
+        use crate::row::tests::on;
+        let [u, l] = [c.occlusion.upper, c.occlusion.lower].map(|i| c.get(i.unwrap()).unwrap().pose);
+        let (a, b) = (on(24.0, up).extend(8.5) + off[0], on(22.0, -low).extend(8.5) + off[1]);
+        click(c, k, u.transform_point3(a)).unwrap();
+        click(c, k, l.transform_point3(b)).unwrap();
+    }
+
+    /// Two canines, or three points almost in line, clicked a little beside: flat on the lower arch, in contact right,
+    /// front and left, the upper incisors in front of the lower ones and over them. Springs alone would turn it over.
+    #[test]
+    fn few_springs_never_turn_the_arch_over() {
+        let p = Progress::default();
+        let (cusp, gap) = (19.1, 18.3);
+        for (midline, off) in [(false, 0.0), (true, 0.0), (true, 1.0)] {
+            let mut c = two_rows();
+            assert_eq!(springs_needed(&c), 2);
+            assert!(seat(&mut c, false, &mut vec![], &p).is_err());
+            let o = [DVec3::new(0.5, -0.6, 0.6), DVec3::new(-0.7, 0.3, -0.6)].map(|v| v * off);
+            spring(&mut c, "CR", -cusp, -gap, o);
+            spring(&mut c, "CL", cusp, gap, [-o[1], o[0]]);
+            if midline { spring(&mut c, "ML", 0.0, 0.0, [o[1], -o[0]]); }
+            seat(&mut c, false, &mut vec![], &p).unwrap();
+            let (u, r) = (c.get(c.occlusion.upper.unwrap()).unwrap().pose, rows(&c).unwrap());
+            let l = c.get(c.occlusion.lower.unwrap()).unwrap().pose;
+            let tilt = u.transform_vector3(r.0.frame.occlusal).dot(-l.transform_vector3(r.1.frame.occlusal)).acos().to_degrees();
+            let front = u.transform_vector3(r.0.frame.anterior).dot(l.transform_vector3(r.1.frame.anterior));
+            let o = overlap(&c).unwrap();
+            let [h, v] = o.incisors.unwrap();
+            assert!(tilt < 6.0 && front > 0.99, "{tilt} {front}");
+            assert!(h > 0.3 && v > 0.3 && h < 5.0 && v < 5.0, "{h} {v}");
+            assert!(o.tripod() && o.deepest[0] < 0.06 && o.deepest[1] < 0.26, "{:?} {:?}", o.areas, o.deepest);
+        }
     }
 
     /// The two landmarks of a molar make its spring: on the scans, whether placed before or after the arch moved.
