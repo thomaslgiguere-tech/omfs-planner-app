@@ -131,6 +131,7 @@ pub fn combine(case: &mut Case, id: Id, with: &[Id], how: Blend, p: &Progress) -
     }
     let part = ready(case, id)?;
     let mut said = vec![];
+    // A strap already goes into the part it lies on: there is nothing to fill.
     let (meet, reach) = (case.studio.meet, case.studio.reach);
     let pieces = |c: &Case| { let m = &c.get(part).unwrap().mesh; topology::components(m.verts.len(), &m.tris).1 };
     let start = pieces(case);
@@ -147,7 +148,7 @@ pub fn combine(case: &mut Case, id: Id, with: &[Id], how: Blend, p: &Progress) -
             (0..left.len()).map(|k| (solid::apart(&m, &left[k].2.mesh()).0, k)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1
         } else { 0 };
         let (w, name, s) = left.remove(k);
-        let (tool, how_said, kind) = if how == Blend::Union { let j = joined(&now, &s, [&whole, &name], meet, reach, p)?; (j.tool, j.said, Kind::Join) } else { (s, String::new(), Kind::Cut) };
+        let (tool, how_said, kind) = if how == Blend::Union { let meet = if crate::strap::get(case, w).is_some() { Meet::Plain } else { meet }; let j = joined(&now, &s, [&whole, &name], meet, reach, p)?; (j.tool, j.said, Kind::Join) } else { (s, String::new(), Kind::Cut) };
         let mesh = parts::placed(case.get(part).unwrap(), &tool.finish()?.mesh);
         let add = how == Blend::Union;
         let step = parts::add(case, part, Step { name: format!("{} : {name}", if add { "Union" } else { "Moins" }), kind, add, mesh, source: format!("{FROM}{w}"), ..Default::default() })?;
@@ -246,6 +247,7 @@ pub fn mirror(case: &mut Case, id: Id, plane: Mirror) -> Result<(Id, String), St
     (new.pose, new.color) = (across(&o.pose, plane), o.color);
     let new = new.id;
     if let Some(f) = form { case.studio.forms.push(Form { object: new, ..f }); }
+    crate::wrap::copied(case, id, new, true);
     case.guide.target = Some(new);
     Ok((new, if written { "Refaite de l'autre côté, sans son texte, qui serait à l'envers".into() } else { "Refaite de l'autre côté ; l'original n'a pas bougé".into() }))
 }

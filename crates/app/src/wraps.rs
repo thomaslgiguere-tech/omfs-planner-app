@@ -47,15 +47,14 @@ pub fn along(app: &mut App, id: Id, from: Vec2, to: Vec2) {
 
 pub fn before_frame(app: &mut App) {
     let c = &app.editor.case;
-    let shown: Vec<(Id, Arc<Mesh>, Arc<Mesh>)> = c.studio.wraps.iter().filter_map(|w| { let o = c.get(w.object).filter(|o| o.visible)?; Some((w.object, o.mesh.0.clone(), c.get(w.of)?.mesh.0.clone())) }).collect();
+    let shown: Vec<(&Wrap, u64, u64)> = c.studio.wraps.iter().filter_map(|w| { let o = c.get(w.object).filter(|o| o.visible)?; Some((w, o.mesh.uid, c.get(w.of)?.mesh.uid)) }).collect();
     let known = std::mem::take(&mut app.ui.more.wrap.new);
-    app.ui.more.wrap.new = shown.into_iter().map(|(id, m, of)| known.iter().find(|k| (k.0, k.1) == (m.uid, of.uid)).cloned().unwrap_or_else(|| {
-        let new = wrap::invented(&m, &of, wrap::source(c, id).unwrap());
-        let part = m.part(|t| new[t as usize]).0;
+    app.ui.more.wrap.new = shown.into_iter().map(|(w, m, of)| known.iter().find(|k| (k.0, k.1) == (m, of)).cloned().unwrap_or_else(|| {
+        let part = wrap::new_part(c, w).unwrap();
         // A hair in front, so that the two do not fight.
         let n = part.normals();
         let skin = (!part.is_empty()).then(|| Arc::new(Mesh::new(part.verts.iter().zip(n).map(|(v, n)| *v + *n * 0.05).collect(), part.tris.clone())));
-        (m.uid, of.uid, skin)
+        (m, of, skin)
     })).collect();
 }
 pub fn decor(app: &App, d: &mut Decor) {

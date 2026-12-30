@@ -323,7 +323,10 @@ impl App {
 
     /// Every visible surface on the graphics card.
     fn load(&mut self) {
-        let need: Vec<_> = self.shown().objects.iter().filter(|o| o.visible).map(|o| (o.mesh.0.clone(), Some(o.zones.0.clone()).filter(|z| z.len() == o.mesh.verts.len()), matches!(o.role, Role::Segment | Role::Guide | Role::Splint | Role::Model | Role::Screw | Role::Part) && o.mesh.tris.len() < 2_000_000))
+        // What was made here has sharp edges, unlike anatomy.
+        let s = &self.shown().studio;
+        let made = |id| s.forms.iter().any(|f| f.object == id) || s.straps.iter().any(|f| f.object == id) || s.wraps.iter().any(|f| f.object == id);
+        let need: Vec<_> = self.shown().objects.iter().filter(|o| o.visible).map(|o| (o.mesh.0.clone(), Some(o.zones.0.clone()).filter(|z| z.len() == o.mesh.verts.len()), (matches!(o.role, Role::Segment | Role::Guide | Role::Splint | Role::Model | Role::Screw | Role::Part) || o.role == Role::Other && (o.part.is_some() || made(o.id))) && o.mesh.tris.len() < 2_000_000))
             .chain(self.decor.meshes.iter().map(|m| (m.mesh.clone(), None, false))).collect();
         for (m, zones, crisp) in need {
             let key = (m.uid, zones.as_ref().map_or(0, |z| std::sync::Arc::as_ptr(z) as usize));
@@ -334,7 +337,8 @@ impl App {
 
     pub fn draw_3d(&self, target: &mut Target) {
         let key = |o: &Object| (o.mesh.uid, if o.zones.0.len() == o.mesh.verts.len() { std::sync::Arc::as_ptr(&o.zones.0) as usize } else { 0 });
-        let mut meshes: Vec<(f32, Draw)> = self.shown().objects.iter().filter(|o| o.visible && !o.mesh.is_empty()).filter_map(|o| {
+        // Wholly see-through is not drawn at all: it would still hide what is behind it.
+        let mut meshes: Vec<(f32, Draw)> = self.shown().objects.iter().filter(|o| o.visible && !o.mesh.is_empty() && self.decor.faded.get(&o.id) != Some(&0.0)).filter_map(|o| {
             let mesh = match &self.session { Some(s) if s.id == o.id => &s.gpu, _ => &self.meshes.get(&key(o))?.0 };
             let lift = if self.selected == Some(o.id) { 0.18 } else { 0.0 };
             let mut color = [0, 1, 2].map(|k| o.color[k] + (1.0 - o.color[k]) * lift).to_vec();

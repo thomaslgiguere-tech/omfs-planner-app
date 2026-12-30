@@ -143,6 +143,11 @@ pub fn unclick(case: &mut Case, id: Id) -> Result<Option<(Id, DVec3)>, String> {
 }
 /// Its points where the patient is.
 pub fn points(case: &Case, s: &Strap) -> Vec<DVec3> { case.get(s.on).map_or(vec![], |o| s.points.iter().map(|p| o.pose.transform_point3(*p)).collect()) }
+/// The same on top of the strap, where they are seen.
+pub fn handles(case: &Case, s: &Strap) -> Vec<DVec3> {
+    let high = if s.round { s.width - STRAP_SINK.min(s.width / 3.0) } else { s.thickness };
+    case.get(s.on).map_or(vec![], |o| s.points.iter().map(|p| o.pose.transform_point3(*p + outline::out(&o.mesh, p.as_vec3()).as_dvec3() * high)).collect())
+}
 
 #[cfg(test)]
 mod tests {
@@ -184,10 +189,9 @@ mod tests {
         let r: Vec<f32> = o.mesh.verts.iter().map(|v| v.length()).collect();
         assert!(r.iter().all(|r| (39.4..43.1).contains(r)));
         // United at the first try, without anything to fill; the part as it was.
-        c.studio.meet = studio::Meet::Plain;
         assert!(c.get(on).unwrap().mesh.print() == before);
         let said = studio::combine(&mut c, on, &[id], Blend::Union, &Default::default()).unwrap();
-        assert!(said.contains("un seul morceau"), "{said}");
+        assert!(said.contains("un seul morceau") && !said.contains("combl"), "{said}");
     }
 
     #[test]

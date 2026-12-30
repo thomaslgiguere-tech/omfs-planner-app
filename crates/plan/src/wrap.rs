@@ -17,8 +17,10 @@ record! {
         pub shift: f64 = 0.0,
         pub gap: f64 = WRAP_GAP, pub thickness: f64 = GUIDE_THICKNESS, pub smooth: f64 = WRAP_SMOOTH,
         pub over_cuts: bool = true,
-        /// Its surface as it was made.
+        /// Its surface as it was made; 0 for a copy, which is no longer made again but keeps what it invents.
         pub print: Id = 0,
+        /// A copy seen in a mirror.
+        pub flipped: bool = false,
     }
 }
 impl Wrap {
@@ -31,8 +33,11 @@ pub fn get(case: &Case, id: Id) -> Option<&Wrap> {
     let w = case.studio.wraps.iter().find(|w| w.object == id)?;
     (case.get(w.of).is_some() && parts::base(case.get(id)?).print() as Id == w.print).then_some(w)
 }
-/// The object a shell goes around, even once the shell was changed by hand.
-pub fn source(case: &Case, id: Id) -> Option<&Wrap> { case.studio.wraps.iter().find(|w| w.object == id && case.get(w.of).is_some()) }
+/// A copy of a shell invents as much as the shell.
+pub fn copied(case: &mut Case, from: Id, to: Id, flipped: bool) {
+    let Some(w) = case.studio.wraps.iter().find(|w| w.object == from).cloned() else { return };
+    case.studio.wraps.push(Wrap { object: to, print: 0, flipped: w.flipped != flipped, ..w });
+}
 
 /// Around `of`, on the side of the plane where `normal` points (of the patient).
 pub fn start(case: &Case, of: Id, at: DVec3, normal: DVec3) -> Result<Wrap, String> {
@@ -65,8 +70,21 @@ pub fn make(case: &mut Case, mut w: Wrap, p: &Progress) -> Result<String, String
     Ok(if part > 0.01 { format!("Enveloppe faite. En violet : {} % de surface inventée, là où l'objet n'a rien de mesuré", fr(part * 100.0, 0)) } else { "Enveloppe faite : elle suit l'objet partout".into() })
 }
 
-/// The triangles of the shell that lie on nothing measured.
-pub fn invented(shell: &Mesh, of: &Mesh, w: &Wrap) -> Vec<bool> { wrap::invented(shell, of, w.gap + w.thickness + WRAP_INVENTED) }
+fn invented(shell: &Mesh, of: &Mesh, w: &Wrap) -> Vec<bool> { wrap::invented(shell, of, w.gap + w.thickness + WRAP_INVENTED) }
+/// The part of a shell, as it is now, that lies on nothing measured.
+pub fn new_part(case: &Case, w: &Wrap) -> Option<Mesh> {
+    let (o, of) = (case.get(w.object)?, &case.get(w.of)?.mesh);
+    let turned = w.flipped.then(|| crate::studio::flipped(of));
+    let base = parts::base(o);
+    let new = invented(base, turned.as_ref().unwrap_or(of), w);
+    if parts::steps(o).is_empty() { return Some(base.part(|t| new[t as usize]).0); }
+    // What was united to the shell since is not part of it: only its own surface counts.
+    base.bvh();
+    let m = &o.mesh;
+    use rayon::prelude::*;
+    let on: Vec<bool> = (0..m.tris.len() as u32).into_par_iter().map(|t| { let c = m.corners(t); base.nearest_where((c[0] + c[1] + c[2]) / 3.0, 0.05, |k| new[k as usize]).is_some() }).collect();
+    Some(m.part(|t| on[t as usize]).0)
+}
 
 #[cfg(test)]
 mod tests {
@@ -97,10 +115,23 @@ mod tests {
         let w = get(&c, cap).unwrap().turned();
         let said = make(&mut c, w, &Default::default()).unwrap();
         assert!(said.contains("suit l'objet partout") && c.get(cap).unwrap().mesh.max.z < 0.01, "{said}");
+        // Turned back, then copied and mirrored: what is invented stays known, on the copies too.
+        let w = get(&c, cap).unwrap().turned();
+        make(&mut c, w, &Default::default()).unwrap();
+        let area = |c: &Case, id: Id| c.studio.wraps.iter().find(|w| w.object == id).and_then(|w| new_part(c, w)).map_or(0.0, |m| m.area());
+        let all = area(&c, cap);
+        let far = crate::studio::mirror(&mut c, cap, (DVec3::X * 100.0, DVec3::X)).unwrap().0;
+        let copy = crate::guide::copy(&mut c, far).unwrap();
+        assert!(all > 1000.0 && (area(&c, far) / all - 1.0).abs() < 0.01 && (area(&c, copy) / all - 1.0).abs() < 0.01 && get(&c, copy).is_none(), "{all} {} {}", area(&c, far), area(&c, copy));
+        // A thick rod united to it is not an invented surface.
+        let at = c.get(cap).unwrap().pose.transform_point3(DVec3::X * 63.0 + DVec3::Z * 5.0);
+        let rod = crate::studio::add_form(&mut c, crate::studio::Shaped::Cylinder, at, DVec3::X);
+        crate::studio::combine(&mut c, cap, &[rod], crate::studio::Blend::Union, &Default::default()).unwrap();
+        assert!((area(&c, cap) / all - 1.0).abs() < 0.01, "{} {all}", area(&c, cap));
         // Kept in the file; gone with its object.
         let r = crate::file::from_bytes(&crate::file::to_bytes(&c, &Default::default()).unwrap()).unwrap();
         assert!(get(&r, cap).is_some());
-        c.remove(cap);
+        for i in [cap, far, copy] { c.remove(i); }
         assert!(c.studio.wraps.is_empty());
     }
 }

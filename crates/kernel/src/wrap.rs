@@ -3,9 +3,12 @@
 //! and goes on with the same curvature where there is nothing. It never goes into the object.
 use crate::glam::{DVec3, Vec3};
 use crate::solid::{Op, Solid, solid};
-use crate::{Mesh, Progress, shapes, topology};
+use crate::{Mesh, Progress, topology};
 use rayon::prelude::*;
 use std::collections::HashMap;
+
+/// The part of an object's largest size, below its highest point, that tells its shape.
+const ENOUGH: f64 = 0.5;
 
 pub struct Rules {
     /// Side kept: the points where `n . p > d`.
@@ -28,8 +31,124 @@ const MOSTLY: f64 = 0.4;
 /// Times each edge of the icosahedron is halved: 10 242 directions.
 const LEVEL: usize = 5;
 
-/// Triangles on the large flat faces of an object: where an exam stopped, not its own surface.
+/// A cone-beam exam stops on a cylinder, closed above and below by cones, all around one upright axis. Radius at a
+/// height: `radius + slope * z`.
+#[derive(Clone, Copy, Debug)]
+struct Turned { x: f64, y: f64, radius: f64, slope: f64 }
+impl Turned {
+    /// How far from it a point is, and how well a direction agrees with its own.
+    fn off(&self, p: DVec3, n: DVec3) -> (f64, f64) {
+        let (dx, dy) = (p.x - self.x, p.y - self.y);
+        let r = dx.hypot(dy).max(1e-9);
+        let k = (1.0 + self.slope * self.slope).sqrt();
+        ((r - self.radius - self.slope * p.z) / k, (n.x * dx / r + n.y * dy / r - n.z * self.slope).abs() / k)
+    }
+    /// From two places of it and their directions.
+    fn through([(p, n), (q, o)]: [(DVec3, DVec3); 2]) -> Option<Turned> {
+        let (a, b) = (n.truncate(), o.truncate());
+        if a.length() < 0.1 || b.length() < 0.1 || (n.z / a.length() - o.z / b.length()).abs() > 0.3 { return None; }
+        let (u, v) = (a.normalize(), b.normalize());
+        let turn = u.perp_dot(v);
+        if turn.abs() < 0.2 { return None; }
+        let t = (q.truncate() - p.truncate()).perp_dot(v) / turn;
+        let c = p.truncate() + u * t;
+        let slope = -(n.z / a.length() + o.z / b.length()) / 2.0 * if t < 0.0 { 1.0 } else { -1.0 };
+        let r = (p.truncate().distance(c) - slope * p.z + q.truncate().distance(c) - slope * q.z) / 2.0;
+        (slope.abs() < 12.0 && p.truncate().distance(c) < 400.0).then_some(Turned { x: c.x, y: c.y, radius: r, slope })
+    }
+    /// Closer to the points it nearly goes through, from those within `far` mm down to those within 0.2.
+    fn better(mut self, l: &[(DVec3, DVec3)], far: f64) -> Turned {
+        for round in 0..16 {
+            let near = far * (0.2 / far).powf(round as f64 / 15.0);
+            let mut a = [[0.0f64; 5]; 4];
+            for (p, n) in l {
+                let (e, along) = self.off(*p, *n);
+                if e.abs() > near || along < 0.85 { continue; }
+                let (dx, dy) = (p.x - self.x, p.y - self.y);
+                let r = dx.hypot(dy).max(1e-9);
+                let row = [dx / r, dy / r, 1.0, p.z];
+                let e = r - self.radius - self.slope * p.z;
+                for i in 0..4 { for j in 0..4 { a[i][j] += row[i] * row[j]; } a[i][4] += row[i] * e; }
+            }
+            for i in 0..4 {
+                let k = (i..4).max_by(|x, y| a[*x][i].abs().total_cmp(&a[*y][i].abs())).unwrap();
+                a.swap(i, k);
+                if a[i][i].abs() < 1e-9 { return self; }
+                for r in 0..4 { if r != i { let f = a[r][i] / a[i][i]; for c in 0..5 { a[r][c] -= f * a[i][c]; } } }
+            }
+            let d: Vec<f64> = (0..4).map(|i| a[i][4] / a[i][i]).collect();
+            (self.x, self.y, self.radius, self.slope) = (self.x + d[0], self.y + d[1], self.radius + d[2], self.slope + d[3]);
+        }
+        self
+    }
+}
+/// mm, how closely the surface of an exam's limit is one of these.
+const ON_WALL: f64 = 0.35;
+/// A wall is at least this large (mm²) and this long from top to bottom, or from its rim inwards (mm): a rounded skull is not straight that far.
+const WALL_AREA: f64 = 1200.0;
+const WALL_LONG: f64 = 30.0;
+
+/// The walls of a cone-beam exam in a surface, beside `known`.
+fn walls(m: &Mesh, known: &[bool]) -> Vec<Turned> {
+    let normals = m.normals();
+    let place = |t: u32| { let c = m.corners(t); let n: Vec3 = m.tris[t as usize].iter().map(|i| normals[*i as usize].normalize_or_zero()).sum(); (((c[0] + c[1] + c[2]) / 3.0).as_dvec3(), n.as_dvec3().normalize_or_zero()) };
+    // The same places each time, spread by area.
+    let mut dice = 0x2545_f491_4f6c_dd1du64;
+    let mut roll = move || { dice ^= dice << 13; dice ^= dice >> 7; dice ^= dice << 17; dice };
+    let mut sum = 0.0;
+    let grown: Vec<f64> = (0..m.tris.len()).map(|t| { if !known[t] { sum += m.cross(t as u32).length() as f64 / 2.0; } sum }).collect();
+    if sum < WALL_AREA { return vec![]; }
+    const PLACES: usize = 6000;
+    let mut left: Vec<(DVec3, DVec3)> = (0..PLACES).map(|_| { let a = roll() as f64 / u64::MAX as f64 * sum; place(grown.partition_point(|g| *g < a).min(m.tris.len() - 1) as u32) }).collect();
+    let each = sum / PLACES as f64;
+    let mut out = vec![];
+    for _ in 0..4 {
+        if left.len() < 100 { break; }
+        let tries: Vec<[usize; 2]> = (0..6000).map(|_| [roll() as usize % left.len(), roll() as usize % left.len()]).collect();
+        let count = |w: &Turned, near: f64| left.iter().filter(|(p, n)| { let (e, a) = w.off(*p, *n); e.abs() < near && a > 0.9 }).count();
+        let mut best: Vec<(usize, Turned)> = tries.par_iter().filter_map(|k| Turned::through(k.map(|i| left[i]))).map(|w| (count(&w, 1.0), w)).collect();
+        best.sort_by(|a, b| b.0.cmp(&a.0));
+        let fit = |w: Turned| {
+            // A round surface only brushes against a cone: a little further from it there is much more of it. A wall lies on it everywhere.
+            let near = count(&w, ON_WALL);
+            if (near as f64) * each < WALL_AREA || (near as f64) < 0.75 * count(&w, 3.0 * ON_WALL) as f64 { return None; }
+            // How far it goes along its straight lines.
+            let mut on: Vec<f64> = left.iter().filter(|(p, n)| { let (e, a) = w.off(*p, *n); e.abs() < ON_WALL && a > 0.9 }).map(|(p, _)| ((p.x - w.x).hypot(p.y - w.y) * w.slope + p.z) / (1.0 + w.slope * w.slope).sqrt()).collect();
+            on.sort_by(f64::total_cmp);
+            (on[on.len() * 19 / 20] - on[on.len() / 20] > WALL_LONG).then_some((near, w))
+        };
+        let Some((_, w)) = best.par_iter().take(1500).flat_map_iter(|b| [3.0, 1.0].map(|far| b.1.better(&left, far))).filter_map(fit).max_by_key(|b| b.0) else { break };
+        left.retain(|(p, n)| { let (e, a) = w.off(*p, *n); e.abs() > 2.0 * ON_WALL || a < 0.9 });
+        out.push(w);
+    }
+    out
+}
+
+/// Triangles where an exam stopped: large flat faces, and the cylinder and cones of a cone-beam exam. Not the object's own surface.
 pub fn cuts(m: &Mesh) -> Vec<bool> {
+    let flat = flats(m);
+    let walls = walls(m, &flat);
+    if walls.is_empty() { return flat; }
+    let normals = m.normals();
+    let cut: Vec<bool> = (0..m.tris.len()).into_par_iter().map(|t| flat[t] || {
+        let c = m.corners(t as u32);
+        let p = ((c[0] + c[1] + c[2]) / 3.0).as_dvec3();
+        let n = m.tris[t].iter().map(|i| normals[*i as usize].normalize_or_zero()).sum::<Vec3>().as_dvec3().normalize_or_zero();
+        let face = m.cross(t as u32).as_dvec3().normalize_or_zero();
+        walls.iter().any(|w| {
+            let (e, a) = w.off(p, n);
+            // Along its rim the smoothed direction leans over: the triangle's own counts too.
+            let a = a.max(w.off(p, face).1);
+            // The point of a cone has no direction, and an exam leaves a small button there.
+            let point = w.slope.abs() > 1.0 && (p.x - w.x).hypot(p.y - w.y) < 6.0 && e.abs() < 3.0;
+            point || e.abs() < 2.0 * ON_WALL && a > 0.85
+        })
+    }).collect();
+    let area: f64 = (0..m.tris.len()).filter(|t| cut[*t]).map(|t| m.cross(t as u32).length() as f64 / 2.0).sum();
+    // A plain cylinder or cone is not an exam: all of it would go.
+    if area > m.area() * 0.85 { flat } else { cut }
+}
+fn flats(m: &Mesh) -> Vec<bool> {
     let key = |t: u32| -> Option<([i32; 3], i64)> {
         let n = m.cross(t).as_dvec3().try_normalize()?;
         let d = n.dot(m.corners(t)[0].as_dvec3());
@@ -126,12 +245,18 @@ fn relax(around: &topology::Lists, hold: &[f64], aim: &[f64], stiff: f64, f: &mu
 pub fn around(m: &Mesh, r: &Rules, progress: &Progress) -> Result<Mesh, String> {
     if m.is_empty() { return Err("Cet objet est vide".into()); }
     let cut = if r.over_cuts { cuts(m) } else { vec![false; m.tris.len()] };
-    let seen = |p: DVec3| r.limit.is_none_or(|(n, d)| n.dot(p) > d - BEYOND);
+    // What lies below the line tells the shape too, more so when little is left above it: the shell there is cut off anyway.
+    let beyond = r.limit.map_or(0.0, |(n, d)| {
+        let high = m.verts.iter().map(|v| n.dot(v.as_dvec3())).fold(f64::MIN, f64::max);
+        BEYOND.max(((m.max - m.min).max_element() as f64 * ENOUGH) - (high - d))
+    });
+    let seen = |p: DVec3| r.limit.is_none_or(|(n, d)| n.dot(p) > d - beyond);
     // The points that stand out the most.
     let mut real = vec![false; m.verts.len()];
     for (t, c) in m.tris.iter().zip(&cut) { if !c { for i in t { real[*i as usize] = true; } } }
     let out: Vec<DVec3> = m.verts.iter().zip(&real).filter(|(v, k)| **k && seen(v.as_dvec3())).map(|(v, _)| v.as_dvec3()).collect();
-    if out.len() < 50 { return Err("Il n'y a presque rien de ce côté de la ligne : cliquez « Autre côté » ou retracez-la".into()); }
+    let above = |p: &DVec3| r.limit.is_none_or(|(n, d)| n.dot(*p) > d);
+    if out.iter().filter(|p| above(p)).count() < 50 { return Err("Il n'y a presque rien de ce côté de la ligne : cliquez « Autre côté » ou retracez-la".into()); }
     let coarse = directions(4).0;
     let tips = |p: &[DVec3], c: DVec3, a: DVec3| -> Vec<DVec3> { coarse.verts.par_iter().map(|n| { let n = n.as_dvec3() / a; *p.iter().max_by(|x, y| (**x - c).dot(n).total_cmp(&(**y - c).dot(n))).unwrap() }).collect() };
     let few: Vec<DVec3> = out.iter().step_by((out.len() / 30_000).max(1)).copied().collect();
@@ -210,6 +335,7 @@ pub fn invented(shell: &Mesh, m: &Mesh, most: f64) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shapes;
     use crate::repair::open_edges;
 
     const RULES: Rules = Rules { limit: Some((DVec3::Z, 0.0)), gap: 1.0, thickness: 3.0, smooth: 30.0, over_cuts: true };
@@ -241,6 +367,40 @@ mod tests {
             let new = invented(&cap, m, 1.0 + 3.0 + 3.0);
             for (t, n) in new.iter().enumerate() { let p = cap.corners(t as u32)[0]; if p.z < 45.0 && p.y < 60.0 { assert!(!n, "{p}"); } if p.z > 75.0 { assert!(*n, "{p}"); } }
         }
+    }
+
+    #[test]
+    fn a_high_line_changes_little() {
+        let m = solid(&egg(), &crate::glam::DAffine3::IDENTITY).unwrap().half(DVec3::NEG_Z, -55.0).half(DVec3::NEG_Y, -70.0).finish().unwrap().mesh;
+        for at in [0.0, 15.0, 30.0] {
+            let cap = around(&m, &Rules { limit: Some((DVec3::Z, at)), ..RULES }, &Progress::default()).unwrap();
+            assert!((cap.max.z - 84.0).abs() < 4.0, "{at} {}", cap.max.z);
+        }
+    }
+
+    #[test]
+    fn the_walls_of_a_cone_beam_exam() {
+        // The egg seen by a round exam: a cylinder of 75 mm, a cone above it.
+        let id = crate::glam::DAffine3::IDENTITY;
+        let field = Mesh::joined([&shapes::cone(DVec3::new(0.0, -30.0, -120.0), DVec3::new(0.0, -30.0, 45.0), 75.0, 75.0, 256), &shapes::cone(DVec3::new(0.0, -30.0, 45.0), DVec3::new(0.0, -30.0, 66.0), 75.0, 0.01, 256)]);
+        let field = crate::solid::united(&field).unwrap();
+        let m = solid(&egg(), &id).unwrap().apply(Op::Intersection, &field).unwrap().finish().unwrap().mesh;
+        let m = topology::subdivide(&m, 3.0, |_| true);
+        let cut = cuts(&m);
+        for t in 0..m.tris.len() {
+            let p = m.corners(t as u32).iter().sum::<Vec3>() / 3.0;
+            let real = (egg_radius(&p) - 1.0).abs() < 2e-3;
+            // Where the egg itself comes within a millimetre of the wall, either answer is right.
+            let q = p - Vec3::new(0.0, -30.0, 0.0);
+            let beside = (q.truncate().length() - 75.0).abs() < 1.0 || ((q.truncate().length() - 75.0) * 21.0 + (p.z - 45.0) * 75.0).abs() < 77.9;
+            // A splinter without area has no direction.
+            if m.cross(t as u32).length() < 0.02 { continue; }
+            assert!(cut[t] != real || real && beside, "{p} {real} {}", egg_radius(&p));
+        }
+        let cap = around(&m, &RULES, &Progress::default()).unwrap();
+        assert!((cap.max.z - 84.0).abs() < 4.0, "{}", cap.max.z);
+        // Nothing of the kind on a whole egg.
+        assert!(!cuts(&topology::subdivide(&egg(), 4.0, |_| true)).iter().any(|c| *c));
     }
 
     #[test]

@@ -131,6 +131,7 @@ pub fn copy(case: &mut Case, id: Id) -> Result<Id, String> {
     (c.pose, c.color, c.of) = (o.pose, o.color, Some(id));
     let new = c.id;
     case.get_mut(id).unwrap().visible = false;
+    crate::wrap::copied(case, id, new, false);
     case.guide.target = Some(new);
     Ok(new)
 }

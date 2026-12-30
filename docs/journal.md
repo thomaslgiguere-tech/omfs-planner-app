@@ -177,3 +177,15 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **122.** La clé reste la même d'une séance à l'autre (avant : neuve à chaque fois, donc le branchement se perdait). L'accès reste éteint tant qu'on ne clique pas « Brancher un assistant ».
 - [ ] **123.** Deux fenêtres branchées : chacune a sa porte ; « Copier pour une conversation » mène à la dernière branchée.
 - [ ] **124.** Copier et coller passent maintenant par le presse-papiers du Mac, partout dans l'application. Coller dans un champ avec Cmd+V : pas encore essayé à la main.
+
+## R. Sangle, arrondi, miroir et enveloppe (2026-12-29)
+
+- [ ] **125.** Sangle, dans « Trous, tubes et sangle » : la bande se forme sous la souris, de point en point. Clic sur le premier point : boucle fermée. Un point bleu se glisse pour corriger. Départ : plate, 10 × 3 mm, bords arrondis de 1 mm. Bonnes dimensions ?
+- [ ] **126.** La sangle est un objet à part, un peu enfoncée dans la pièce : « Unir à la pièce » donne un seul morceau, sans bourrelet.
+- [ ] **127.** « Arrondi des bords », à côté des dimensions du cylindre et du bloc : 0 = arête vive, comme avant. Vérifié par les tests, pas essayé à la souris.
+- [ ] **128.** « Miroir » : plan médian du cas quand le référentiel est construit, sinon trois clics ; la copie se dessine en bleu avant le troisième. L'original ne bouge pas. Par plan médian : vérifié par les tests, pas dans la fenêtre.
+- [ ] **129.** « Enveloppe autour de l'objet », en bas de « Zone choisie » : on glisse une ligne là où elle doit s'arrêter, le haut de l'écran est couvert. Départ : jeu 1 mm, épaisseur 3 mm, lissage 40 mm. Bonnes valeurs ?
+- [ ] **130.** Violet = surface inventée, sans rien de mesuré dessous (dôme absent, mais aussi creux enjambés). Le violet reste sur les copies et les miroirs. Un STL exporté ne garde pas la couleur.
+- [ ] **131.** L'enveloppe reconnaît où l'examen s'arrête : faces plates, et cylindre avec cônes d'un CBCT. Elle continue par-dessus. Essayé sur une tête inventée et une peau de CBCT anonymisée.
+- [ ] **132.** Quand l'examen s'arrête aux sourcils, la hauteur du crâne est devinée, probablement trop basse. Faut-il un réglage pour tirer le dessus vers le haut ?
+- [ ] **133.** Un artéfact ou un appui-tête compris dans la peau est enveloppé avec elle : nettoyer la peau avant.

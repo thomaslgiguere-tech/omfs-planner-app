@@ -58,7 +58,7 @@ pub fn decor(app: &App, d: &mut Decor) {
         let k = params::STRAP_COLOR;
         d.meshes.push(Extra { mesh: m.clone(), pose: Affine3A::from_mat4(o.pose.as_affine3().into()), color: [k[0], k[1], k[2], 0.75], flat: false });
     }
-    let l = match &app.tool { Tool::Strap(Some((_, a))) => vec![*a], _ => held(app).map_or(vec![], |s| strap::points(c, s)) };
+    let l = match &app.tool { Tool::Strap(Some((_, a))) => vec![*a], _ => held(app).map_or(vec![], |s| strap::handles(c, s)) };
     for (i, p) in l.into_iter().enumerate() { d.spot(Spot::Strap(i), p, params::SPLINT_BALL_RADIUS as f32, params::SPLINT_BALL_COLOUR, String::new(), true); }
 }
 
