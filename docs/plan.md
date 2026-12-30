@@ -203,7 +203,7 @@ L'étape 1 passe avant tout le reste : elle dit si Rust tient. Pas de calendrier
 | Réécriture des calculs plus longue que prévu | Une étape à la fois ; l'add-on reste l'outil clinique entre-temps |
 | Deux outils à maintenir | L'add-on reçoit surtout des corrections ; toute nouveauté clinique est aussi inscrite au registre |
 | Vouloir tout refaire | Le registre et la règle « Simplifié par défaut » |
-| Affichage du maillage absent sous Windows | Livrer le compilateur DXC de Microsoft avec l'application ; sans lui, tout le reste s'ouvre quand même |
+| Affichage du maillage absent sous Windows | Réglé le 2026-12-30 sans le compilateur DXC : l'application calcule elle-même la place dans le triangle (`pulled.wgsl`) ; absent seulement avec OpenGL |
 | Windows découvert trop tard | Essai 1d sur la machine virtuelle. Sa carte graphique est simulée : la vitesse 3D devra être jugée sur un vrai PC ; l'installation IA actuelle est faite pour Apple Silicon seulement, à refaire |
 | Mac et Windows bloquent les applications inconnues | Signature par compte développeur (payant), à prévoir à l'étape 8 |
 

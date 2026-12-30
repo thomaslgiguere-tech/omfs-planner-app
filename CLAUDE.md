@@ -4,8 +4,8 @@ Phase 2 d'OMFS Planner : une application autonome de planification chirurgicale 
 imprimés, en chirurgie maxillo-faciale. On double-clique, on est dans l'application. Mac d'abord, Windows ensuite.
 Ce n'est **ni un clone de Blender, ni Blender avec l'add-on**.
 
-**État (2026-12-30, 0.3.0) : version préliminaire, à essayer par le chirurgien.** Les étapes 1 à 7 sont construites sur Mac ; ce qui
-reste à vérifier est dans `docs/journal.md`. Windows est en pause. Dépôt public :
+**État (2026-12-30, 0.3.1) : version préliminaire, à essayer par le chirurgien.** Les étapes 1 à 7 sont construites sur Mac ; ce qui
+reste à vérifier est dans `docs/journal.md`. La version Windows se fabrique sur le Mac (`distribution/windows.sh`) et a été essayée en machine virtuelle ; un vrai PC reste à faire. Dépôt public :
 `github.com/thomaslgiguere-tech/omfs-planner-app`, branche `main` ; tout ce qui est poussé est visible de tous.
 
 **Pile** : Rust, egui (fenêtre), wgpu (3D), Manifold (booléens). L'IA reste un programme Python séparé. Licence GPL 3 ou ultérieure.

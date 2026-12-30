@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/thomaslgiguere-tech/omfs-planner-ap
 à décompresser puis à glisser dans Applications. L'application n'est pas signée par Apple : à la première ouverture, macOS la bloque.
 Réglages Système › Confidentialité et sécurité › **Ouvrir quand même**, une seule fois.
 
-Windows : pas de version pour l'instant.
+Windows 10 ou 11 : téléchargez `OMFS-Planner-Windows.zip` dans la [dernière version](https://github.com/thomaslgiguere-tech/omfs-planner-app/releases/latest), choisissez « Extraire tout », puis double-cliquez `OMFS Planner.exe`. Rien d'autre à installer. Essayée dans une machine virtuelle, pas encore sur un vrai PC. Pour la fabriquer depuis un Mac : `distribution/windows.sh`.
 
 ## Utilisation
 

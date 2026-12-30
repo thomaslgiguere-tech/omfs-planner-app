@@ -140,6 +140,8 @@ Les points à confirmer sont dans `journal.md`.
 | Émail oublié signalé, ancienne segmentation à refaire signalée | Remplacé | 5 | Même demande | à essayer |
 | Une dent à la fois, avec son numéro proposé, à partir de l'arcade segmentée | Remplacé | 5 | Même demande ; mesuré dans `essais/dents_une_a_une` ; journal, section W | à essayer |
 | Canal mandibulaire : montrer où il est lu dans l'image et où l'IA le devine (3D, coupes, distance de la génioplastie) | Remplacé | après | `essais/canal_lu` ; journal X | à essayer |
+| Version Windows, fabriquée depuis le Mac, un seul fichier à double-cliquer | Identique | 8 | Demande du chirurgien (2026-12-30) ; `distribution/windows.sh` ; journal, section Z | à essayer |
+| Raccourcis écrits « Ctrl » sous Windows et « Cmd » sur Mac | Identique | 8 | Même demande ; `params::CMD` | à essayer |
 | Mandibule du plan (même un STL) ajustée au CBCT : la sienne reste près des dents, ailleurs le bord de l'os du CBCT ; ses coupes sont refaites | Simplifié | 5 | `mandible_fusion.py`, `mandible_hu.py` | à essayer |
 | Corrections de la segmentation, seuil HU | Identique | 5 | `volume_scene.py` | à essayer |
 | Mandibule IA + Hounsfield | Identique | 5 | `mandible_fusion.py` | à essayer |

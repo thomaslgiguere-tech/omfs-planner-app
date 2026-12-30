@@ -67,7 +67,7 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **45.** Une vraie impression : le fichier `.goo` est relu et contrôlé, rien n'a été imprimé.
 - [ ] **46.** Splint final d'un cas segmentaire ; fabriquer un splint allégé en vrai.
 - [ ] **47.** Trackpad et souris : les gestes de cette nuit étaient simulés.
-- [ ] **48.** Un vrai PC Windows, avant l'étape 8.
+- [ ] **48.** Un vrai PC Windows, avant l'étape 8 (machine virtuelle : fait, section Z).
 
 ## G. Idées pour la suite
 
@@ -265,3 +265,14 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **186.** Une classe III ou un bout à bout voulu : l'assise cherche un surplomb positif et s'y opposera. Passer par « Ajuster le haut », puis « Reprendre d'ici ».
 - [ ] **187.** Reste à mieux faire : jusqu'à 1,6 mm d'écart aux molaires avec des clics à 1 mm près, 2,6 mm avec des clics à 2 mm.
 - [ ] **188.** Un segment déjà bien en contact reste en place si l'application ne trouve pas mieux.
+
+## Z. Version Windows (2026-12-30)
+
+Fabriquée sur le Mac (`distribution/windows.sh`), essayée dans une machine virtuelle Windows 11 ARM, sur des formes inventées seulement. Les 185 tests passent dans Windows ; un parcours de 60 commandes (génioplastie, guide, BSSO, occlusion, gouttière, modèle, atelier) donne les mêmes réponses et les mêmes mesures que sur le Mac. Essayés aussi : boîtes ouvrir et enregistrer, glisser-déposer simulé, fermeture sans enregistrer, plantage et récupération, « Actualiser ».
+
+- [ ] **189.** Un vrai PC reste à essayer : vitesse 3D, souris, vraie carte graphique. Le chemin DirectX 12 des vrais PC n'a été vu qu'avec la carte logicielle de Windows.
+- [ ] **190.** L'exécutable n'est pas signé : Windows affiche « Windows a protégé votre ordinateur » (Informations complémentaires, puis Exécuter quand même). La signature est payante.
+- [ ] **191.** La segmentation par IA sous Windows n'est pas vérifiée ; les unités Hounsfield marchent.
+- [ ] **192.** « Maillage » (W) marche maintenant sous DirectX 12, sans composant à ajouter. Le bouton reste absent avec OpenGL, donc dans la machine virtuelle.
+- [ ] **193.** Corrigé sur les deux systèmes : avec un assistant branché, l'application redessinait sans arrêt et occupait un cœur entier du Mac.
+- [ ] **194.** Le choix d'un dossier utilise l'ancienne boîte de Windows, peu pratique. Glisser le dossier dans la fenêtre est plus simple. À remplacer si elle gêne.
