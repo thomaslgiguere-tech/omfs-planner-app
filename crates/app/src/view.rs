@@ -1,7 +1,7 @@
 //! The 3D view and the three slices: every mouse and keyboard gesture (Blender's), and the drawing.
 use crate::app::{App, Section, Zone};
 use crate::camera::{Axis, Camera};
-use crate::gpu::{Draw, FEATURES, Frame, Line, Look, NO_CLIP, Target};
+use crate::gpu::{Draw, Frame, Line, Look, NO_CLIP, Target};
 use crate::grab::{Grab, Grabbed, Kind, words};
 use crate::tools::{self, Hit, Spot, Tool};
 use crate::workshop::Pick;
@@ -181,7 +181,7 @@ impl App {
     }
 
     fn look(&self, id: Id) -> Look {
-        let mut l = Look { mode: [0.0, 0.0, self.show.wire as u8 as f32, 0.0], ..Default::default() };
+        let mut l = Look { mode: [0.0, 0.0, (self.show.wire && self.can_wire()) as u8 as f32, 0.0], ..Default::default() };
         if let Some(p) = self.session.as_ref().filter(|s| s.id == id).and_then(|s| s.paint) { l.paint = p.color(); }
         if let (Some(z), Some(b)) = (self.zone.filter(|_| self.session.as_ref().is_some_and(|s| s.id == id)), self.active_brush()) {
             let [r, g, bl] = match b { Brush::Smooth => [0.25, 0.60, 1.0], Brush::Inflate => [1.0, 0.42, 0.20], Brush::Mask => [0.15, 0.15, 0.20], Brush::Flatten => [0.95, 0.85, 0.25], Brush::Clay => [0.35, 0.85, 0.40], Brush::Grab => [0.75, 0.45, 1.0] };
@@ -1045,7 +1045,7 @@ impl App {
         }
     }
 
-    pub fn can_wire(&self) -> bool { self.state.device.features().contains(FEATURES) }
+    pub fn can_wire(&self) -> bool { self.gpu.can_wire() }
 
     /// The views, in what the panels leave.
     pub fn central(&mut self, ui: &mut egui::Ui) {
