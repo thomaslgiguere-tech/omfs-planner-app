@@ -417,6 +417,10 @@ pub const PRINT_TILT_DEFAULT: f64 = 30.0;
 pub const PRINT_TEST_PLATE: [f64; 3] = [30.0, 20.0, 2.5];
 /// %: the surface passes where the structure's probability has this value
 pub const VOL_THRESHOLD: f64 = 50.0;
+/// %, by default: maxilla, mandible, upper teeth, lower teeth, canal (surgeon, 2026-12-29)
+pub const VOL_THRESHOLDS: [f64; 5] = [20.0, 43.0, 40.0, 40.0, VOL_THRESHOLD];
+/// smoothing passes by default for the teeth (surgeon, 2026-12-29)
+pub const VOL_SMOOTH_TEETH: usize = 10;
 /// mm3: smaller loose pieces are hidden (same as DentalSegmentator in 3D Slicer)
 pub const VOL_MIN_PIECE: f64 = 60.0;
 /// smoothing passes by default for a label file (staircase surface); 0 for probabilities

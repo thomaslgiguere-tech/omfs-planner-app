@@ -84,10 +84,11 @@ pub fn read(raw: &[u8]) -> Result<Seg, String> {
     let labels = f.maps.is_none();
     if labels && let Some(m) = f.body.par_iter().max().filter(|m| !(1..=5).contains(*m)) { return Err(format!("Étiquette {m} inconnue : attendu 1 à 5")); }
     let maps = (0..5).map(|k| Arc::new(if labels { Map::of(f.size, |c| if f.body[c] == k as u8 + 1 { 255 } else { 0 }) } else { Map::of(f.size, |c| f.body[5 * c + k]) })).collect();
-    let pieces = STRUCTURES.iter().map(|s| Piece {
+    let pieces = STRUCTURES.iter().zip(VOL_THRESHOLDS).map(|(s, level)| Piece {
+        level,
         // The canal is thin: every piece of it counts.
         least: if s.1 == Role::Nerve { 0.0 } else { VOL_MIN_PIECE },
-        smooth: if s.1 == Role::Bone { VOL_SMOOTH_BONE as f64 } else if labels { VOL_SMOOTH_LABELS as f64 } else { 0.0 }, ..Default::default()
+        smooth: if s.1 == Role::Bone { VOL_SMOOTH_BONE as f64 } else if s.1 == Role::Teeth { VOL_SMOOTH_TEETH as f64 } else if labels { VOL_SMOOTH_LABELS as f64 } else { 0.0 }, ..Default::default()
     }).collect();
     Ok(Seg { voxels: Voxels::Maps { maps, whole: f.size, dirs: f.dirs.as_dmat3(), origin: f.origin.as_dvec3(), labels }, pieces, mandible: None, ai: None })
 }
@@ -224,7 +225,12 @@ mod tests {
     fn a_piece_goes_to_its_owner() {
         for labels in [false, true] {
             let mut c = Case::default();
-            open(&mut c, read(&file(labels)).unwrap(), &Progress::default()).unwrap();
+            let mut s = read(&file(labels)).unwrap();
+            // The surgeon's own defaults (2026-12-29); this test counts pieces at half.
+            assert_eq!(s.pieces.iter().map(|p| p.level).collect::<Vec<_>>(), [20.0, 43.0, 40.0, 40.0, 50.0]);
+            assert_eq!(s.pieces.iter().map(|p| p.smooth).collect::<Vec<_>>(), [17.0, 17.0, 10.0, 10.0, if labels { 8.0 } else { 0.0 }]);
+            for p in &mut s.pieces { p.level = 50.0; }
+            open(&mut c, s, &Progress::default()).unwrap();
             let seg = c.seg.as_ref().unwrap();
             let (up, low) = (seg.pieces[0].object, seg.pieces[1].object);
             // The stray piece (33 mm³) is under the 60 mm³ of a crumb.
