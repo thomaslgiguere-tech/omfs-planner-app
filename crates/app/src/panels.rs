@@ -61,6 +61,7 @@ pub fn all(app: &mut App, ui: &mut Panel) {
         let out = area.show(ui, |ui| {
             ui.add_space(2.0);
             if app.ui.more.print.open { return crate::print::panels(app, ui); }
+            fold_guide(app, ui);
             case_panel(app, ui);
             if app.case().seg.is_some() { section(app, ui, Section::Seg, "Segmentation à vérifier", crate::begin::panel); }
             section(app, ui, Section::Objects, "Objets", objects);
@@ -134,7 +135,7 @@ fn top(app: &mut App, ui: &mut Panel) {
         });
         if app.selected.is_some() && !app.ui.more.print.open {
             if ui.selectable_label(app.isolated.is_some(), "Isoler").on_hover_text("Ne montrer que lui ; encore une fois pour tout revoir (/)").clicked() { app.isolate(); }
-            if app.object().is_some_and(|o| !o.locked && o.movement.is_none()) && ui.selectable_label(app.show.handles, "Poignées").on_hover_text("Flèches et anneaux pour le déplacer. Au clavier : G et R").clicked() { app.show.handles = !app.show.handles; app.redraw(); }
+            if app.object().is_some_and(|o| o.movement.as_ref().map_or(!o.locked, |m| !m.locked)) && ui.selectable_label(app.show.handles, "Poignées").on_hover_text("Flèches et anneaux pour le déplacer. Au clavier : G et R").clicked() { app.show.handles = !app.show.handles; app.redraw(); }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(6.0);
@@ -321,6 +322,7 @@ fn objects(app: &mut App, ui: &mut Panel) {
             if r.changed() || r.gained_focus() { app.ui.rename = Some((id, text.clone())); }
             if r.lost_focus() && editing { app.ui.rename = None; let t = text.trim().to_string(); if !t.is_empty() && t != name { app.now("Renommer", |c| { let n = c.free_name(&t); c.get_mut(id).unwrap().name = n; Ok(()) }); } }
         });
+        move_it(app, ui);
         ui.horizontal(|ui| {
             ui.label("Rôle");
             egui::ComboBox::from_id_salt("role").selected_text(open.label()).show_ui(ui, |ui| for r in Role::ALL {
@@ -697,10 +699,40 @@ fn lefort(app: &mut App, ui: &mut Panel) {
     });
 }
 
+/// From any panel to the one that moves this segment.
+pub fn move_it(app: &mut App, ui: &mut Panel) {
+    let Some(s) = mover(app) else { return };
+    if ui.button("Bouger ce segment").on_hover_text("Ouvre le panneau de son mouvement").clicked() { go(app, s); }
+}
+fn mover(app: &App) -> Option<Section> {
+    let s = match app.object()?.movement.as_ref()?.preset { Preset::Genio => Section::GenioMove, Preset::Lefort => Section::Lefort, Preset::ProxR | Preset::ProxL => Section::Condyle, Preset::Bsso => return None };
+    app.has(s).then_some(s)
+}
+fn go(app: &mut App, s: Section) { app.stop_brush(); app.open.insert(s); app.enter(s); app.ui.scroll_to = Some(s); app.redraw(); }
+/// Working on the guide, one clicks a segment that can still move: its own panel takes over, and the guide's folds.
+pub fn follow(app: &mut App) {
+    if app.active != Section::Guide || !app.open.contains(&Section::Guide) || app.object().and_then(|o| o.movement.as_ref()).is_none_or(|m| m.locked) { return; }
+    if let Some(s) = mover(app) { go(app, s); }
+}
+/// The guide's panel is long and names its own object: it folds as soon as another one is in use.
+/// Not while the button is down, or what is being pressed would move away.
+fn fold_guide(app: &mut App, ui: &Panel) {
+    if app.active == Section::Guide || !app.open.contains(&Section::Guide) || ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) { return; }
+    app.open.remove(&Section::Guide);
+    if matches!(app.active, Section::Print | Section::Assistant) && app.open.contains(&app.active) { app.ui.scroll_to = Some(app.active); }
+    app.redraw();
+}
+
 fn condyle_panel(app: &mut App, ui: &mut Panel) {
     let why = condyle::problem(app.case());
     if app.case().ortho.axis.is_none() {
         if let Some(w) = &why { help(ui, w.clone()); }
+        if movement::segment(app.case(), Preset::Bsso).is_some() && app.case().frame.is_some() {
+            for k in ["HA_R", "HA_L"] { ui.horizontal(|ui| {
+                sign(ui, Some(app.case().mark(k).is_some()));
+                if toggle(ui, app.tool == Tool::Landmark(k), format!("Placer {}", landmarks::name(k))).on_hover_text("Au centre du condyle : cliquez dessus, ou dans une coupe").clicked() { app.stop_brush(); app.tool = Tool::Landmark(k); app.redraw(); }
+            }); }
+        }
         ui.add_enabled_ui(why.is_none(), |ui| if big(ui, "Préparer la rotation").clicked() { app.tell("Axe des condyles", condyle::take_axis); });
         return;
     }

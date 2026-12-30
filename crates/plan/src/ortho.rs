@@ -493,6 +493,7 @@ pub fn separate(case: &mut Case, upper: bool, p: &Progress) -> Result<String, St
     }
     case.get_mut(source.id).unwrap().visible = false;
     case.ortho.cuts_visible = false;
+    crate::condyle::ready(case);
     // As many pieces as cuts is not enough: one side can give two and the other none.
     let missed = cuts.iter().any(|c| c.kind.split() && sides[(c.kind == Kind::BssoL) as usize] == 0);
     if names.len() < expected || missed {

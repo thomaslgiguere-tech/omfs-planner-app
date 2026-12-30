@@ -8,7 +8,7 @@ use eframe::egui::{Button, CollapsingHeader, RichText, Ui as Panel};
 use kernel::glam::{DVec3, Vec2, Vec3};
 use kernel::sculpt::Brush;
 use kernel::{Mesh, shapes};
-use plan::case::{Case, Id, Role, Zones};
+use plan::case::{Case, Id, Object, Role, Zones};
 use plan::guide::{self, Change, Patch, What};
 use plan::splint::fr;
 use plan::{movement, occlusion, params, parts, pins};
@@ -306,12 +306,22 @@ pub fn tool(app: &mut App, ui: &mut Panel, label: &str, tip: &str, t: Tool) { le
 
 pub fn panel(app: &mut App, ui: &mut Panel) {
     let id = target(app);
-    app.object_of(ui, "Objet modifié", id, |o| parts::can_carry(o) && !o.role.locked() && o.role != Role::Screw, |c| c.guide.target.filter(|_| false), |c, v| c.guide.target = v);
-    if let Some(v) = app.case().guide.target && Some(v) != id && app.case().get(v).is_some() && app.object().is_some_and(|o| !guide::is_part(app.case(), o)) { app.selected = Some(v); }
+    // The list chooses the object itself: the parts, and the bones, which can only be copied or moved.
+    let listed = |c: &Case, o: &Object| guide::is_part(c, o) || o.movement.is_some() || o.visible && matches!(o.role, Role::Bone | Role::Teeth | Role::Scan | Role::Segment);
+    let now = app.object().filter(|o| listed(app.case(), o)).map(|o| o.id);
+    if let Some(v) = choose_object(ui, app.case(), "Objet modifié", now, id, |o| listed(app.case(), o)) {
+        if app.session.as_ref().is_some_and(|s| Some(s.id) != v) { app.end_sculpt(); }
+        app.selected = v;
+        if v.is_none_or(|v| app.case().get(v).is_some_and(|o| guide::is_part(app.case(), o))) && app.case().guide.target != v { app.now("Objet modifié", |c| { c.guide.target = v; Ok(()) }); }
+        app.redraw();
+    }
+    let id = target(app);
     if let Some(o) = app.object() && !guide::is_part(app.case(), o) && o.role != Role::Screw {
         let (k, name) = (o.id, o.name.clone());
         help(ui, format!("{name} vient du patient : il n'est jamais modifié."));
         if ui.button("Copie modifiable").on_hover_text("L'original est caché et reste intact").clicked() && let Some(new) = app.now("Copie modifiable", |c| guide::copy(c, k)) { app.selected = Some(new); }
+        crate::panels::move_it(app, ui);
+        if let Some(g) = id.and_then(|i| app.case().get(i)).map(|o| o.name.clone()) { help(ui, format!("Les réglages plus bas sont ceux de « {g} ».")); }
     }
     let problem = app.case().guide.problem.clone();
     for p in problem.lines() { bad(ui, p); }

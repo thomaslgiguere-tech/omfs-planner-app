@@ -6,7 +6,8 @@ use kernel::glam::{DAffine3, Quat, Vec2, Vec3};
 pub enum Grabbed { Object(u32) }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Move(Option<Vec3>), Turn(Option<Vec3>) }
+/// `Swing`: the bone is held at this point and follows the hand by turning about the pivot, in every direction, never sliding.
+pub enum Kind { Move(Option<Vec3>), Turn(Option<Vec3>), Swing(Vec3) }
 
 pub struct Grab {
     /// Who follows the hand.
@@ -43,7 +44,7 @@ impl Grab {
 
     /// Another axis or gesture: start again from the original pose, at the present mouse position.
     pub fn restart(&mut self, kind: Kind) {
-        let kind = if self.kind == kind { match kind { Kind::Move(_) => Kind::Move(None), Kind::Turn(_) => Kind::Turn(None) } } else { kind };
+        let kind = if self.kind == kind { match kind { Kind::Move(_) => Kind::Move(None), Kind::Turn(_) => Kind::Turn(None), k => k } } else { kind };
         (self.kind, self.from, self.at, self.angle) = (kind, self.last, self.last, 0.0);
         self.typed.clear();
     }
@@ -81,6 +82,13 @@ impl Grab {
                 let d = on_facing_plane(cam, size, self.at, self.pivot) - on_facing_plane(cam, size, self.from, self.pivot);
                 let d = match self.number() { Some(n) => Vec3::X * n, None => Vec3::new(snap(d.x, 1.0), snap(d.y, 1.0), snap(d.z, 1.0)) };
                 (Quat::IDENTITY, d)
+            }
+            Kind::Swing(hold) => {
+                let to = hold + on_facing_plane(cam, size, self.at, hold) - on_facing_plane(cam, size, self.from, hold) - self.pivot;
+                let from = hold - self.pivot;
+                if from.length() < 1.0 || to.length() < 1.0 { return (Quat::IDENTITY, Vec3::ZERO); }
+                let (axis, angle) = Quat::from_rotation_arc(from.normalize(), to.normalize()).to_axis_angle();
+                (Quat::from_axis_angle(axis, snap(angle.to_degrees(), 5.0).to_radians()), Vec3::ZERO)
             }
             Kind::Turn(a) => {
                 let degrees = self.number().unwrap_or_else(|| snap(self.angle.to_degrees(), 5.0));
@@ -135,6 +143,33 @@ mod tests {
             let right = cam.rot * Vec3::X;
             let up = cam.rot * Vec3::Y;
             assert!((g.movement(&cam, SIZE, false).0 * right - up).length() < 1e-3, "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn a_held_bone_turns_about_its_condyle_only() {
+        for ortho in [true, false] {
+            let (cam, pivot) = setup(ortho);
+            let (right, up) = (cam.rot * Vec3::X, cam.rot * Vec3::Y);
+            let hold = pivot + right * 60.0;
+            let from = cam.project(hold, SIZE).unwrap();
+            // Along its own circle the held point stays under the mouse; both directions of the screen turn it.
+            for goal in [pivot + (right * 0.9 + up * 0.19f32.sqrt()) * 60.0, pivot + (right * 0.98 - up * (1.0 - 0.98f32 * 0.98).sqrt()) * 60.0] {
+                let to = cam.project(goal, SIZE).unwrap();
+                let mut g = Grab::new(Grabbed::Object(0), DAffine3::IDENTITY, pivot, Kind::Swing(hold), false, from);
+                g.drag(&cam, SIZE, to, false);
+                let (q, t) = g.movement(&cam, SIZE, false);
+                assert_eq!(t, Vec3::ZERO);
+                assert!((cam.project(pivot + q * (hold - pivot), SIZE).unwrap() - to).length() < 0.2, "{ortho}");
+            }
+            // Held in front of its condyle, it goes up and sideways at once.
+            let hold = pivot + cam.back() * 60.0;
+            let from = cam.project(hold, SIZE).unwrap();
+            let mut g = Grab::new(Grabbed::Object(0), DAffine3::IDENTITY, pivot, Kind::Swing(hold), false, from);
+            g.drag(&cam, SIZE, from + Vec2::new(40.0, -30.0), false);
+            let (q, t) = g.movement(&cam, SIZE, false);
+            let p = q * (hold - pivot);
+            assert!(t == Vec3::ZERO && p.dot(right) > 1.0 && p.dot(up) > 1.0 && (p.length() - 60.0).abs() < 1e-3);
         }
     }
 

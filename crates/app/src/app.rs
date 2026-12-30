@@ -443,6 +443,8 @@ impl App {
     pub fn enter(&mut self, s: Section) {
         if self.active == s { return; }
         self.active = s;
+        // These panels move their own segment.
+        if matches!(s, Section::GenioMove | Section::Lefort) && self.object().is_some_and(|o| o.movement.as_ref().is_some_and(|m| m.preset.proximal())) { self.selected = None; }
         if self.grab.is_none() { self.tool = Tool::None; }
         self.show.handles = false;
         self.redraw();

@@ -1,5 +1,5 @@
 //! What a click on a surface does, tool by tool, and the placed points that slide under the mouse.
-use crate::app::App;
+use crate::app::{App, Section};
 use kernel::glam::{DVec3, Vec2};
 use plan::case::{Case, Id, Measure, Role};
 use plan::ortho::Kind;
@@ -112,8 +112,9 @@ pub fn click(app: &mut App, h: Hit) {
 }
 
 fn place(app: &mut App, id: &'static str, at: DVec3, on: Option<Id>) {
-    let next = landmarks::next_missing(app.case(), id);
-    if app.now(&format!("Repère : {}", landmarks::name(id)), |c| landmarks::place(c, id, at, on)).is_some() { app.tool = next.map_or(Tool::None, Tool::Landmark); }
+    // From the condyles' panel: the two condyles, and nothing else after them.
+    let next = if app.active == Section::Condyle { ["HA_R", "HA_L"].into_iter().find(|k| *k != id && app.case().mark(k).is_none()) } else { landmarks::next_missing(app.case(), id) };
+    if app.now(&format!("Repère : {}", landmarks::name(id)), |c| { landmarks::place(c, id, at, on)?; plan::condyle::ready(c); Ok(()) }).is_some() { app.tool = next.map_or(Tool::None, Tool::Landmark); }
 }
 
 pub fn click_slice(app: &mut App, _plane: usize, at: kernel::glam::Vec3) {

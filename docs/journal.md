@@ -125,3 +125,12 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **85.** Guide : tout ce qu'on ajoute (manchon, pin, renfort, texte) s'arrête à 0,15 mm de l'os, soit le jeu de 0,10 mm plus 0,05 mm. L'intrados ne change pas ; les trous restent ouverts.
 - [ ] **86.** Un manchon enfoncé loin dans l'os ne laisse aucun morceau dans la moelle ni derrière l'os.
 - [ ] **87.** La chape n'est pas concernée : elle s'appuie exprès sur l'os et sur les dents. Un guide fait avant cette version est protégé dès sa prochaine modification.
+
+## M. Segments proximaux et panneau du guide (2026-12-29)
+
+- [ ] **88.** Un segment proximal se choisit d'un clic dans la vue, même si son os est verrouillé. Avant, le clic passait à travers.
+- [ ] **89.** Glisser l'os du segment proximal le tourne autour de son condyle, dans tous les sens, jamais de translation. Les anneaux restent au condyle. G fait la même chose au clavier. Pour tourner la vue : deux doigts, ou glisser à côté de l'os.
+- [ ] **90.** À moins de 10 mm du condyle, l'os ne sert pas de poignée : le bras de levier serait trop court.
+- [ ] **91.** Le panneau du guide se ferme dès qu'on utilise un autre panneau, même « Objets » ou « Vue ». Trop souvent ?
+- [ ] **92.** Dans le panneau du guide, cliquer sur le menton, le Le Fort ou un segment proximal ouvre le panneau de son mouvement, sauf si ce mouvement est verrouillé.
+- [ ] **93.** La rotation condylienne se prépare seule dès que la mandibule est séparée et que les deux points de l'axe charnière sont placés. On peut les placer depuis ce panneau.

@@ -15,6 +15,8 @@ use plan::movement::{self, Preset};
 use std::time::Instant;
 
 const CLICK_MOVE: f32 = 4.0; // points: farther, a click is a drag
+/// Closer than this to the condyle (mm) the hand would have no lever.
+const HOLD: f32 = 10.0;
 const HANDLE: f32 = 90.0; // points: length of the arrows
 const TRACKPAD_PER_SLICE: f32 = 6.0;
 const COLORS: [Color32; 3] = [Color32::from_rgb(235, 80, 80), Color32::from_rgb(110, 200, 80), Color32::from_rgb(85, 140, 250)];
@@ -404,9 +406,12 @@ impl App {
         if self.brush.is_some() || self.tool != Tool::None { return None; }
         if self.ui.more.print.open { let o = self.shown().at(self.selected)?; return Some(Movable { id: o.id, pivot: o.pose.translation.as_vec3(), axes: AXES, slides: true }); }
         let preset = match self.active { Section::GenioMove => Some(Preset::Genio), Section::Lefort => Some(Preset::Lefort), _ => None };
-        let segment = preset.and_then(|p| movement::segment(self.case(), p)).or_else(|| self.object().filter(|o| self.active == Section::Condyle && o.movement.as_ref().is_some_and(|m| m.preset.proximal())));
+        // The proximal segment one has chosen comes before the panel's own segment.
+        let turning = self.show.handles || matches!(self.active, Section::Condyle | Section::Ortho) || preset.is_some();
+        let chosen = self.object().filter(|o| turning && o.movement.as_ref().is_some_and(|m| m.preset.proximal() || self.show.handles));
+        let segment = chosen.or_else(|| preset.and_then(|p| movement::segment(self.case(), p)));
         if let Some(o) = segment.filter(|o| o.visible) && let Some(m) = &o.movement {
-            if m.locked { return None; }
+            if m.locked || movement::no_condyle(o).is_some() { return None; }
             let axes = movement::axes(self.case(), m)?;
             let pivot = movement::world(self.case(), m).transform_point3(m.pivot).as_vec3();
             return Some(Movable { id: o.id, pivot, axes: [axes.x_axis, -axes.y_axis, axes.z_axis].map(|a| a.as_vec3()), slides: !m.preset.proximal() });
@@ -416,6 +421,21 @@ impl App {
         if !self.show.handles { return None; }
         let o = self.object().filter(|o| !o.locked && o.visible && o.movement.is_none())?;
         Some(Movable { id: o.id, pivot: o.center().as_vec3(), axes: AXES, slides: true })
+    }
+
+    /// Condyles already marked, on a mandible separated by an earlier version: nothing to ask.
+    fn ready_condyles(&mut self) {
+        if self.job.is_none() && self.object().is_some_and(|o| movement::no_condyle(o).is_some()) && self.case().ortho.axis.is_none() && plan::condyle::problem(self.case()).is_none() { self.now("Préparer la rotation", |c| { plan::condyle::ready(c); Ok(()) }); }
+    }
+
+    /// A proximal segment was just chosen: how to turn it, from any panel.
+    pub fn say_how_it_turns(&mut self) {
+        self.ready_condyles();
+        let Some(o) = self.object().filter(|o| o.movement.as_ref().is_some_and(|m| m.preset.proximal())) else { return };
+        let t = if o.movement.as_ref().is_some_and(|m| m.locked) { format!("{} : son mouvement est verrouillé (Rotation condylienne)", o.name) }
+            else if movement::no_condyle(o).is_some() { format!("{} : {}", o.name, plan::condyle::problem(self.case()).unwrap_or_default()) }
+            else { format!("{} : glissez l'os, ou un anneau, pour le tourner autour de son condyle", o.name) };
+        self.say(t);
     }
 
     /// (index 0-2 arrow, 3-5 ring; polyline in points)
@@ -448,7 +468,14 @@ impl App {
     }
 
 
+    /// The segment that turns about its condyle, its rings shown: any place of it is a handle.
+    fn held_bone(&self, p: Vec2) -> Option<Vec3> {
+        let m = self.movable().filter(|m| !m.slides)?;
+        self.pick_where(self.cam.ray(p, self.view_size()), movement::can_be_chosen).filter(|h| h.object == m.id).map(|h| h.at.as_vec3()).filter(|h| h.distance(m.pivot) > HOLD)
+    }
+
     fn start_grab(&mut self, kind: Kind, modal: bool, p: Vec2) {
+        self.ready_condyles();
         // From the keyboard: the panel's segment first, else the chosen object.
         let target = self.movable().map(|m| (m.id, m.pivot, m.slides)).or_else(|| self.object().map(|o| (o.id, o.movement.as_ref().map_or(o.center(), |m| movement::world(self.case(), m).transform_point3(m.pivot)).as_vec3(), !o.movement.as_ref().is_some_and(|m| m.preset.proximal()))));
         let Some((id, pivot, slides)) = target else { self.warn("Choisissez d'abord un objet"); return };
@@ -463,9 +490,11 @@ impl App {
         let name = o.name.clone();
         if o.movement.as_ref().is_some_and(|m| m.locked) { self.warn(format!("Le mouvement de {name} est verrouillé")); return; }
         if o.locked && o.movement.is_none() && !(self.ui.more.bite.adjust && self.active == Section::Occlusion && self.case().occlusion.upper == Some(id)) { self.warn(format!("{name} est verrouillé : ouvrez son cadenas pour le déplacer")); return; }
+        if movement::no_condyle(o).is_some() { let t = plan::condyle::problem(self.case()).unwrap_or_default(); self.warn(t); return; }
         if let Some((_, lead)) = tools::carried_by(self.case(), id) { self.warn(format!("{name} suit {lead} : bougez {lead}")); return; }
-        if !slides && matches!(kind, Kind::Move(_)) { self.warn("Ce segment tourne seulement autour de son condyle"); return; }
         let start = if o.movement.is_some() { movement::current(o) } else { o.pose };
+        // G on a segment that cannot slide: it follows the hand by turning.
+        let kind = if !slides && matches!(kind, Kind::Move(_)) { Kind::Swing(self.held_bone(p).unwrap_or(o.center().as_vec3())) } else { kind };
         self.end_sculpt();
         self.grab = Some(Grab::new(Grabbed::Object(id), start, pivot, kind, modal, p));
     }
@@ -585,6 +614,7 @@ impl App {
                     }
                     None => match self.spot_at(p) {
                         Some(s) if self.job.is_none() => Some(Drag::Spot(s)),
+                        None if self.held_bone(p).is_some() => { self.start_grab(Kind::Swing(self.held_bone(p).unwrap()), false, p); Some(Drag::Handle) }
                         _ => Some(Drag::Press { from: p, shift: m.shift }),
                     },
                 },
@@ -638,8 +668,8 @@ impl App {
                         if let Some(h) = tools::aim(self, from).or_else(near) { tools::click(self, h); } else if self.tool.needs_surface() { self.warn("Cliquez sur une surface visible"); }
                     } else if self.brush.is_none() {
                         // Like Blender: what is locked lets the click through.
-                        let hit = self.pick_where(self.cam.ray(from, self.view_size()), |o| !o.locked).map(|h| h.object);
-                        if !(shift && hit.is_none()) { self.selected = hit; }
+                        let hit = self.pick_where(self.cam.ray(from, self.view_size()), |o| movement::can_be_chosen(o)).map(|h| h.object);
+                        if !(shift && hit.is_none()) { let new = self.selected != hit; self.selected = hit; if new { crate::panels::follow(self); self.say_how_it_turns(); } }
                     }
                     self.redraw();
                 }
@@ -731,12 +761,14 @@ impl App {
             return;
         }
         let axes = self.grab_axes();
+        let slides = !self.grab.as_ref().and_then(|g| { let Grabbed::Object(id) = g.what; self.shown().get(id) }).is_some_and(|o| o.movement.as_ref().is_some_and(|m| m.preset.proximal())) || self.ui.more.print.open;
         if let Some(g) = &mut self.grab {
             let axis = |g: &mut Grab, a| { let k = if matches!(g.kind, Kind::Move(_)) { Kind::Move(Some(a)) } else { Kind::Turn(Some(a)) }; g.restart(k); };
             match key {
                 Key::X => axis(g, axes[0]),
                 Key::Y => axis(g, axes[1]),
                 Key::Z => axis(g, axes[2]),
+                Key::G if !slides => return,
                 Key::G => g.restart(Kind::Move(None)),
                 Key::R => g.restart(Kind::Turn(None)),
                 Key::Backspace => { g.typed.pop(); }
@@ -883,6 +915,7 @@ impl App {
             self.labels(&paint, r);
             return;
         }
+        if self.grab.is_none() && self.drag.is_none() && ui.rect_contains_pointer(r) && self.held_bone(self.pointer - v(r.min)).is_some() { ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::Grab); }
         let hot = if self.grab.is_none() { self.handle_at(self.pointer - v(r.min)) } else { None };
         if self.grab.as_ref().is_none_or(|g| !g.modal) {
             for (i, line) in self.handles() {
@@ -923,7 +956,12 @@ impl App {
             let (q, t) = g.movement(&self.cam, self.view_size(), self.mods.ctrl);
             let to = g.pivot + t;
             let angle = q.to_axis_angle().1.to_degrees();
-            let text = if matches!(g.kind, Kind::Turn(_)) { format!("{angle:.1}°").replace('.', ",") } else { words(t) };
+            if let Kind::Swing(h) = g.kind && let (Some(a), Some(b)) = (self.cam.project(g.pivot, self.view_size()), self.cam.project(g.pivot + q * (h - g.pivot), self.view_size())) {
+                paint.line_segment([at(a), at(b)], Stroke::new(1.5, Color32::from_rgb(255, 235, 120)));
+                paint.circle_filled(at(b), 5.0, Color32::from_rgb(255, 235, 120));
+                ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::Grabbing);
+            }
+            let text = if !matches!(g.kind, Kind::Move(_)) { format!("{angle:.1}°").replace('.', ",") } else { words(t) };
             if let Some(c) = self.cam.project(to, self.view_size()) {
                 paint.text(at(c) + vec2(14.0, -HANDLE - 12.0), Align2::LEFT_BOTTOM, if g.typed.is_empty() { text } else { format!("{text}   [{}]", g.typed) }, FontId::proportional(17.0), Color32::from_rgb(255, 235, 120));
             }

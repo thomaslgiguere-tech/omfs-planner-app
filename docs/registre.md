@@ -76,7 +76,7 @@ Les points à confirmer sont dans `journal.md`.
 | Occlusion, ressorts, assise | Identique | 6 | `occlusion*.py` | à essayer |
 | Occlusion segmentaire, report sur l'os | Identique | 6 | `occlusion_segments.py`, `bony_segments.py` | à essayer |
 | Occlusion validée, mandibule qui suit le Le Fort | Identique | 6 | `occlusion_record.py`, `mandible_snap.py` | à essayer |
-| Rotation condylienne | Identique | 6 | `condyle.py` | à essayer |
+| Rotation condylienne ; l'os se tire comme une poignée | Identique | 6 | `condyle.py` | à essayer |
 | Céphalométrie en direct, tableau dans la vue | Identique | 6 | `cephalometry.py`, `cephalometry_table.py` | à essayer |
 
 ## Atelier

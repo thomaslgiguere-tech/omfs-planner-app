@@ -28,6 +28,8 @@ pub fn mandible(case: &Case) -> Vec<&Object> { [Preset::Bsso, Preset::ProxR, Pre
 fn place(case: &mut Case) { for id in mandible(case).iter().map(|o| o.id).collect::<Vec<_>>() { movement::apply(case, id); } }
 
 /// Take the axis where the landmarks are now; each proximal segment turns about its own condyle.
+/// The first time the condyles are marked on a separated mandible: nothing more to ask.
+pub fn ready(case: &mut Case) { if case.ortho.axis.is_none() && problem(case).is_none() { let _ = take_axis(case); } }
 pub fn take_axis(case: &mut Case) -> Result<String, String> {
     if let Some(p) = problem(case) { return Err(p); }
     if case.ortho.axis.is_none() { case.ortho.opening = 0.0; }

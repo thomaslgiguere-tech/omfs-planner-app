@@ -100,6 +100,11 @@ pub fn apply_all(case: &mut Case) {
 
 pub fn segment(case: &Case, p: Preset) -> Option<&Object> { case.objects.iter().find(|o| o.movement.as_ref().is_some_and(|m| m.preset == p) && o.role != Role::Part) }
 
+/// Taken by a click although its bone is locked: it is there to be moved.
+pub fn can_be_chosen(o: &Object) -> bool { !o.locked || o.movement.is_some() }
+/// A proximal segment turns about its condyle, never about anything else: what is missing for that.
+pub fn no_condyle(o: &Object) -> Option<&'static str> { o.movement.as_ref().filter(|m| m.preset.proximal() && m.pivot_kind == "CENTRE").map(|m| m.preset.pivots()[0]) }
+
 pub fn pivot_at(case: &Case, o: &Object, kind: &str) -> Option<DVec3> {
     if kind == "CENTRE" { let p = o.movement.as_ref().map_or(o.pose, |m| m.preop); return Some(p.transform_point3(o.mesh.center().as_dvec3())); }
     case.mark(kind)
