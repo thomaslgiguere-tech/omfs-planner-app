@@ -70,6 +70,8 @@ impl Seg {
     pub(crate) fn of_maps(maps: Vec<Map>, whole: [usize; 3], dirs: DMat3, origin: DVec3) -> Seg { Seg { voxels: Voxels::Maps { maps: maps.into_iter().map(Arc::new).collect(), whole, dirs, origin, labels: false }, pieces: vec![], mandible: None, ai: None } }
     pub(crate) fn map(&self, k: usize) -> Option<(&Map, [usize; 3], DMat3, DVec3)> { match &self.voxels { Voxels::Maps { maps, whole, dirs, origin, .. } => Some((&maps[k], *whole, *dirs, *origin)), _ => None } }
 
+    /// One structure as it is drawn with its own settings, and the volume of its pieces (cm³).
+    pub fn drawn(&self, k: usize) -> (Mesh, Vec<f64>) { self.surface(k, &self.pieces[k]) }
     pub(crate) fn surface(&self, k: usize, p: &Piece) -> (Mesh, Vec<f64>) {
         let raw = match &self.voxels {
             Voxels::Maps { maps, dirs, origin, .. } => maps[k].surface((p.level * 2.55) as f32, *dirs, *origin),

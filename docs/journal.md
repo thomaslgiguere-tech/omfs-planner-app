@@ -223,3 +223,16 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **156.** « Exporter tous les modèles » : ce qui est visible est coché. Chaque fichier est relu et vérifié. Un fichier que l'application n'a pas écrit n'est jamais écrasé (« _imprimable » est ajouté au nom).
 - [ ] **157.** Parité avec le mini planner sur des arcades synthétiques : mêmes traits, volumes à 0,41 % près (`essais/parite_segments`). Le mini planner peut laisser une lamelle sans épaisseur au milieu du palais, quand il y a deux traits du même côté : à corriger là-bas s'il sert encore.
 - [ ] **158.** Essayé aussi sur l'arcade du cas anonymisé : 15 traits proposés, coupe en un quart de seconde. À juger par le chirurgien : la place des traits proposés. Rien n'a encore été imprimé.
+
+## V. Segmentation plus fidèle des dents et des os (2026-12-30)
+
+- [ ] **159.** Demande du chirurgien : une IA locale plus juste, surtout pour les dents. Le réseau est le même ; ce qu'on lui montre et ce qu'on fait de sa réponse a changé (`ia/segmenter.py`).
+- [ ] **160.** Cause des plus grosses erreurs : un scan enregistré en coupes sagittales ou coronales était donné couché au réseau. Il est maintenant remis à l'endroit. Tout ancien cas de ce type est à refaire, dans l'add-on aussi : l'erreur y est encore.
+- [ ] **161.** Les dents sont regardées une deuxième fois, agrandies de 1,2, puis leur contour est calé sur l'image. Près de l'os, le réseau garde le dernier mot.
+- [ ] **162.** Un seul mode, environ 3 minutes, à la place de « Précis » et « Rapide » : le chirurgien utilise toujours le rapide (dit le 2026-12-30), c'est donc lui la référence. Les vues en miroir n'apportaient rien de mesurable aux dents.
+- [ ] **163.** « Dents à vérifier » : l'application dit s'il reste de l'émail donné à aucune dent, et où (« devant, en bas »). Elle se tait quand les densités du scan ne permettent pas de le savoir.
+- [ ] **164.** « Refaire » apparaît quand la segmentation vient de l'ancien programme. L'ancienne est gardée à côté (« _probabilites_avant »).
+- [ ] **165.** La pulpe est remplie : une dent est un solide plein. À dire si la chambre pulpaire doit rester visible.
+- [ ] **166.** Seuils et lissages choisis par le chirurgien gardés (40 %, 10) : mesurés, ils conviennent encore.
+- [ ] **167.** Mesuré sur deux scans seulement (`essais/segmentation_dents`). Les racines et le canal n'ont été jugés qu'à l'œil.
+- [ ] **168.** À décider : télécharger le modèle « teeth » de TotalSegmentator (une dent à la fois, avec son numéro) pour le comparer. Ses images d'apprentissage sont réservées à un usage non commercial.

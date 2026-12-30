@@ -14,7 +14,7 @@ fn main() -> Result<(), String> {
     let copy = c.clone();
     println!("read {:.1} s", t.elapsed().as_secs_f64());
     let voxels: ai::Voxels = Box::new(move || { let t = Instant::now(); let g = fit::given(&copy)?; println!("drawn {:.1} s, {} + {} MB", t.elapsed().as_secs_f64(), g.maps.len() >> 20, g.gray.len() >> 20); Ok((g.maps, Some(g.gray))) });
-    let mut run = ai::start(Work::Mandible(a.get(3).and_then(|x| x.parse().ok())), None, true, Some(voxels))?;
+    let mut run = ai::start(Work::Mandible(a.get(3).and_then(|x| x.parse().ok())), None, Some(voxels))?;
     let (file, said) = loop { match run.poll() { Some(End::Ready(f, s)) => break (f, s), Some(End::Failed(e)) => return Err(e), None => std::thread::sleep(std::time::Duration::from_millis(100)) } };
     println!("{said}\ncomputed {:.1} s", t.elapsed().as_secs_f64());
     let new = seg::read(&std::fs::read(file).map_err(|e| e.to_string())?)?;

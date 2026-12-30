@@ -7,6 +7,10 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
 pub const PROBABILITIES: &str = "_probabilites.nrrd";
+/// Ours: written beside the log at each run, it uses the environment and the network of the program folder.
+const SEGMENTER: &str = include_str!("../../../ia/segmenter.py");
+/// In the header of the files it makes.
+const MARK: &str = "omfs_segmenter";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Work { Segmentation, /// Threshold in HU; none: found in the image.
@@ -40,6 +44,19 @@ pub fn beside(cbct: &Path, suffix: &str) -> PathBuf {
     let folder = if cbct.is_dir() { cbct } else { cbct.parent().unwrap_or(cbct) };
     folder.with_file_name(format!("{}{suffix}", folder.file_name().unwrap_or_default().to_string_lossy()))
 }
+/// What an earlier program made of this scan is worth less: `Some(true)` when it was given the slices lying down (saved
+/// as sagittal or coronal ones), `Some(false)` when only the teeth gain. None: made by ours.
+pub fn outdated(map: &Path) -> Option<bool> {
+    use std::io::Read;
+    let mut b = vec![];
+    std::fs::File::open(map).ok()?.take(4096).read_to_end(&mut b).ok()?;
+    let text = String::from_utf8_lossy(&b);
+    let head = text.split("\n\n").next().unwrap_or_default();
+    if head.contains(MARK) { return None; }
+    let dirs = head.lines().find_map(|l| l.strip_prefix("space directions:")).unwrap_or_default();
+    let last: Vec<f64> = dirs.rsplit('(').next().unwrap_or_default().trim_end().trim_end_matches(')').split(',').filter_map(|n| n.trim().parse::<f64>().ok()).map(f64::abs).collect();
+    Some(last.len() == 3 && (last[2] < last[0] || last[2] < last[1]))
+}
 /// The same for a result already there: the series may be a few folders down from the one that was chosen.
 pub fn found(cbct: &Path, suffix: &str) -> Option<PathBuf> { cbct.ancestors().take(3).map(|c| beside(c, suffix)).find(|p| p.is_file()) }
 
@@ -51,7 +68,7 @@ pub enum End { Ready(PathBuf, String), Failed(String) }
 pub type Voxels = Box<dyn FnOnce() -> Result<(Vec<u8>, Option<Vec<u8>>), String> + Send>;
 
 /// `cbct`: none for a mandible whose image comes with its voxels.
-pub fn start(w: Work, cbct: Option<&Path>, precise: bool, voxels: Option<Voxels>) -> Result<Run, String> {
+pub fn start(w: Work, cbct: Option<&Path>, voxels: Option<Voxels>) -> Result<Run, String> {
     if let Some(e) = problem(w) { return Err(e); }
     let f = folder().unwrap();
     // Files of its own, erased at the end.
@@ -64,9 +81,11 @@ pub fn start(w: Work, cbct: Option<&Path>, precise: bool, voxels: Option<Voxels>
     let result = if let Work::Mandible(_) = w { own.join("mandibule.nrrd") } else { beside(cbct, w.suffix()) };
     let out = result.parent().unwrap_or(Path::new("."));
     let mut c = Command::new(python(&f).unwrap());
-    c.arg(f.join(match w { Work::Segmentation => "segment.py", Work::Mandible(_) => "mandible_hu.py" }));
+    let ours = own.join("segmenter.py");
+    if w == Work::Segmentation { std::fs::write(&ours, SEGMENTER).map_err(|e| e.to_string())?; }
+    c.arg(match w { Work::Segmentation => ours, Work::Mandible(_) => f.join("mandible_hu.py") });
     match w {
-        Work::Segmentation => { c.args(["--sans-ouvrir", "--progres"]); if !precise { c.arg("--rapide"); } c.arg("--sortie").arg(out).arg(cbct); }
+        Work::Segmentation => { c.arg("--progres").arg("--sortie").arg(out).arg(cbct); }
         Work::Mandible(hu) => {
             let given = own.join("ia.nrrd");
             c.arg(cbct).arg(&given).arg("--sortie").arg(&result);
@@ -74,7 +93,7 @@ pub fn start(w: Work, cbct: Option<&Path>, precise: bool, voxels: Option<Voxels>
         }
     }
     let file = std::fs::File::create(&log).map_err(|e| e.to_string())?;
-    c.current_dir(&f).env("PYTHONDONTWRITEBYTECODE", "1").env("PYTHONUNBUFFERED", "1").stdin(Stdio::null()).stderr(file.try_clone().map_err(|e| e.to_string())?).stdout(file);
+    c.current_dir(&f).env("PYTHONPATH", &f).env("PYTHONDONTWRITEBYTECODE", "1").env("PYTHONUNBUFFERED", "1").stdin(Stdio::null()).stderr(file.try_clone().map_err(|e| e.to_string())?).stdout(file);
     let (tx, coming) = channel();
     let given = own.join("ia.nrrd");
     std::thread::spawn(move || {
@@ -115,6 +134,16 @@ impl Drop for Run { fn drop(&mut self) { self.stop(); if let Some(f) = &self.fol
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn earlier_maps_are_told_apart() {
+        let f = std::env::temp_dir().join(format!("omfs-ai-map-{}.nrrd", std::process::id()));
+        for (dirs, mark, is) in [("none (0.3,0,0) (0,0.3,0) (0,0,0.3)", "", Some(false)), ("none (0,0.36,0.07) (0,0.07,-0.36) (-0.6,0,0)", "", Some(true)), ("none (0,0.36,0.07) (0,0.07,-0.36) (-0.6,0,0)", "omfs_segmenter:=2\n", None)] {
+            std::fs::write(&f, format!("NRRD0005\ntype: uint8\nspace directions: {dirs}\nencoding: gzip\n{mark}\n\u{1}\u{2}")).unwrap();
+            assert_eq!(outdated(&f), is, "{dirs}");
+        }
+        std::fs::remove_file(&f).unwrap();
+    }
 
     #[test]
     fn names_beside_the_cbct() {

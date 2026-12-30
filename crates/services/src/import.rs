@@ -66,7 +66,7 @@ fn put(case: &mut Case, path: &Path, m: Mesh) {
 /// Images of a CBCT, one file per slice; and volumes in one file.
 fn images(files: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) { files.iter().filter(|f| !is_mesh(f) && !["zip", "omfs", "json", "blend", "blend1", "txt", "csv", "pdf", "png", "jpg"].contains(&ext(f).as_str())).cloned().partition(|f| ext(f) != "nrrd") }
 fn is_series(l: &[PathBuf]) -> bool { l.len() >= 10 || l.iter().any(|f| ["dcm", "dicom"].contains(&ext(f).as_str())) }
-fn is_segmentation(f: &Path) -> bool { let s = stem(f).to_lowercase(); s.ends_with(".seg") || s.ends_with("_probabilites") }
+fn is_segmentation(f: &Path) -> bool { let s = stem(f).to_lowercase(); s.ends_with(".seg") || s.contains("_probabilites") }
 
 /// Where the CBCT among these files is, for the programs that read it themselves: a file, or the folder of a series.
 pub fn cbct(paths: &[PathBuf]) -> Option<PathBuf> {

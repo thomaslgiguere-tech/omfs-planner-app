@@ -15,7 +15,6 @@ enum Sent { Voxels(seg::Seg), Bone(Id, Shape) }
 pub struct Ui {
     /// The CBCT as files: the programs read it themselves.
     pub cbct: Option<PathBuf>,
-    precise: bool,
     queue: Vec<Work>,
     run: Option<Run>,
     failed: Option<String>,
@@ -31,7 +30,7 @@ pub struct Ui {
     /// What a mandible is being computed for.
     sent: Option<Sent>,
 }
-impl Default for Ui { fn default() -> Self { Self { cbct: None, precise: true, queue: vec![], run: None, failed: None, target: Some(seg::MANDIBLE), own: false, remake: false, after: false, was: false, sent: None } } }
+impl Default for Ui { fn default() -> Self { Self { cbct: None, queue: vec![], run: None, failed: None, target: Some(seg::MANDIBLE), own: false, remake: false, after: false, was: false, sent: None } } }
 
 fn time(s: f64) -> String { let s = s.max(0.0) as u64; if s >= 60 { format!("{} min {:02} s", s / 60, s % 60) } else { format!("{s} s") } }
 
@@ -48,6 +47,7 @@ pub fn before_frame(app: &mut App) {
                 End::Ready(file, said) => match work {
                     Work::Mandible(_) => take_mandible(app, &file, &said),
                     Work::Segmentation => {
+                        if let Some((_, w)) = said.split_once("à vérifier, ") { app.warn(format!("Dents à vérifier : {w}")); }
                         // Straight into the view when there is nothing to disturb.
                         if app.case().of_role(Role::Bone).next().is_none() && app.job.is_none() { open(app, file); } else { app.say("Segmentation prête : « Ouvrir » dans Nouveau cas"); }
                     }
@@ -76,9 +76,8 @@ fn launch(app: &mut App, w: Work, cbct: &Path) {
         let Some(s) = s else { return };
         Some(Box::new(move || Ok((seg::write(&s)?, None))) as ai::Voxels)
     } else { None };
-    let precise = app.ui.more.begin.precise;
     app.ui.more.begin.failed = None;
-    match ai::start(w, Some(cbct), precise, voxels) { Ok(r) => app.ui.more.begin.run = Some(r), Err(e) => app.warn(e) }
+    match ai::start(w, Some(cbct), voxels) { Ok(r) => app.ui.more.begin.run = Some(r), Err(e) => app.warn(e) }
 }
 /// Now, or after what is running.
 fn ask(app: &mut App, w: Work) {
@@ -143,6 +142,7 @@ fn segmentation(app: &mut App, ui: &mut Panel) {
         let free = app.job.is_none();
         // What is already there is taken, not computed again.
         if let Some(f) = &map { ui.horizontal(|ui| { sign(ui, Some(true)); ui.label("Segmentation"); if ui.add_enabled(free, plan_button("Ouvrir")).on_hover_text("Ses surfaces, à vérifier et à corriger").clicked() { open(app, f.clone()); } }); }
+        let old = map.as_deref().and_then(ai::outdated);
         // The mandible has its own box, just below.
         if let Some(r) = app.ui.more.begin.run.as_ref().filter(|r| !matches!(r.work, Work::Mandible(_))) {
             let mut t = format!("{} · {}", r.work.label(), time(r.started.elapsed().as_secs_f64()));
@@ -162,8 +162,13 @@ fn segmentation(app: &mut App, ui: &mut Panel) {
         if map.is_none() {
             match ai::problem(Work::Segmentation) {
                 Some(e) => { bad(ui, e); if ui.button("Dossier du programme…").on_hover_text("Le dossier « segmentation » d'OMFS Planner").clicked() { app.choose("Dossier « segmentation »", services::system::Ask::Folder, &[], |a, f| { let ok = f[0].join("segment.py").is_file(); if ok { let _ = services::system::remember("segmentation", plan::json::Json::str(f[0].to_string_lossy())); } else { a.warn("segment.py n'est pas dans ce dossier"); } }); } }
-                None => { ui.horizontal(|ui| { let b = &mut app.ui.more.begin.precise; ui.selectable_value(b, true, "Précis (20 à 30 min)"); ui.selectable_value(b, false, "Rapide (3 à 5 min)"); }); todo.push(Work::Segmentation); }
+                None => { help(ui, "Environ 3 minutes"); todo.push(Work::Segmentation); }
             }
+        }
+        // Made by the earlier program: usable, but better can be had. It is kept under another name.
+        if let Some(lying) = old && ai::problem(Work::Segmentation).is_none() {
+            if lying { bad(ui, "Ancienne segmentation, faite sur des coupes couchées : des dents ou de la mandibule peuvent manquer"); } else { help(ui, "Ancienne segmentation : les dents peuvent être plus fidèles"); }
+            if ui.button("Refaire (environ 3 min)").on_hover_text("L'ancienne est gardée à côté, sous un autre nom").clicked() { ask(app, Work::Segmentation); }
         }
         if !todo.is_empty() && big(ui, "Démarrer").on_hover_text("En arrière-plan : on peut continuer à travailler. Rien ne quitte l'ordinateur ; les résultats sont écrits à côté du CBCT").clicked() { for w in todo { ask(app, w); } }
     });
@@ -173,7 +178,7 @@ fn launch_fit(app: &mut App, hu: Option<f64>) {
     let Some((id, from)) = fit::start(app.case()) else { return };
     let case = app.case().clone();
     app.ui.more.begin.failed = None;
-    match ai::start(Work::Mandible(hu), None, true, Some(Box::new(move || fit::given(&case).map(|g| (g.maps, Some(g.gray)))))) {
+    match ai::start(Work::Mandible(hu), None, Some(Box::new(move || fit::given(&case).map(|g| (g.maps, Some(g.gray)))))) {
         Ok(r) => { app.ui.more.begin.sent = Some(Sent::Bone(id, from)); app.ui.more.begin.run = Some(r); }
         Err(e) => app.warn(e),
     }
