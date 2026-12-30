@@ -169,3 +169,11 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **117.** Deux objets qui se touchent par un bord ou une face sont séparés aussi. Deux objets unis dans Blender avant l'export restent ensemble.
 - [ ] **118.** Une cavité reste avec l'objet qui l'entoure. Ce qui mesure moins de 2 mm va dans un objet « miettes », caché. Bonne limite ? 60 objets au plus ; les plus petits en trop vont avec les miettes.
 - [ ] **119.** « Réparer » fond les objets contenus l'un dans l'autre ; l'application le dit maintenant. Sur une copie déjà fondue, « Séparer les pièces » reprend l'original.
+
+## Q. Brancher un assistant (2026-12-29)
+
+- [ ] **120.** « Copier pour une conversation » : un message à coller dans une conversation Claude Code, même déjà ouverte. Elle passe par le Terminal pour voir la fenêtre et donner des commandes. Le message ne contient pas la clé.
+- [ ] **121.** « Copier la commande pour le Terminal » : une seule fois. Les conversations ouvertes ensuite ont les outils d'elles-mêmes, dans tous les dossiers.
+- [ ] **122.** La clé reste la même d'une séance à l'autre (avant : neuve à chaque fois, donc le branchement se perdait). L'accès reste éteint tant qu'on ne clique pas « Brancher un assistant ».
+- [ ] **123.** Deux fenêtres branchées : chacune a sa porte ; « Copier pour une conversation » mène à la dernière branchée.
+- [ ] **124.** Copier et coller passent maintenant par le presse-papiers du Mac, partout dans l'application. Coller dans un champ avec Cmd+V : pas encore essayé à la main.

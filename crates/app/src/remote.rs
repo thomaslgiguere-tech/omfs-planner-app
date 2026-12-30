@@ -8,6 +8,23 @@ use plan::json::{Data, Json};
 use services::mcp::{Answer, Call, Server, start};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+const PORT: u16 = 8737;
+
+/// To paste once in a terminal. For every folder, and again without complaint: what was there before is replaced.
+pub fn command(port: u16, key: &str) -> String {
+    format!("claude mcp remove --scope user omfs-planner >/dev/null 2>&1; claude mcp add --scope user --transport http omfs-planner http://127.0.0.1:{port}/mcp --header \"Authorization: Bearer {key}\"")
+}
+/// To paste in a conversation already open: its tools are fixed, it goes through the terminal. No key in it.
+pub fn message() -> String {
+    let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    format!("Branche-toi à la fenêtre OMFS Planner ouverte sur cet ordinateur. Si tu as déjà des outils « omfs-planner » qui répondent, sers-t'en. Sinon, passe par le terminal :\n\n\
+\"{me}\" --demande\n    (la liste des outils et des commandes)\n\
+\"{me}\" --demande state\n    (l'état du cas)\n\
+\"{me}\" --demande view '{{\"what\":\"window\"}}'\n    (une image de la fenêtre : la réponse est le chemin du fichier à lire)\n\
+\"{me}\" --demande command '{{\"name\":\"…\",\"args\":{{…}}}}'\n    (une commande, qui s'annule avec : --demande undo)\n\n\
+Commence par regarder l'état et la fenêtre, puis dis-moi ce que tu vois. Ne change rien avant que je te le demande.")
+}
+
 type Reply = Sender<Result<Answer, String>>;
 pub struct Remote {
     pub server: Option<Server>,
@@ -50,9 +67,16 @@ impl App {
     pub fn serve(&mut self, port: u16, key: Option<String>) {
         let (tx, ctx) = (self.remote.calls.0.clone(), self.ctx.clone());
         match start(port, key, tools(self.remote.gestures), move |c| { let _ = tx.send(c); ctx.request_repaint(); }) {
-            Ok(s) => self.remote.server = Some(s),
+            Ok(s) => { if let Err(e) = services::mcp::publish(&s) { self.warn(format!("Clé non enregistrée : {e}")); } self.remote.server = Some(s) }
             Err(e) => self.warn(e),
         }
+    }
+
+    /// Turned on by hand: the same door as last time, for those who know it, or another when a window of ours holds it.
+    pub fn connect(&mut self) {
+        let (last, key) = services::mcp::known().map_or((PORT, None), |k| (k.0, Some(k.1)));
+        let free = std::iter::once(last).chain(PORT..PORT + 10).find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()).unwrap_or(PORT);
+        self.serve(free, key);
     }
 
     pub fn answer_calls(&mut self) {

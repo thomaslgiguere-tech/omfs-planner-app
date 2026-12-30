@@ -27,6 +27,12 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // No window: a question to the one already open and connected.
+    if args.first().is_some_and(|a| a == "--demande") {
+        let (out, code) = match services::mcp::ask(args.get(1).map(|t| t.as_str()), args.get(2).map_or("", |t| t.as_str())) { Ok(t) => (t, 0), Err(e) => (format!("ERREUR : {e}"), 1) };
+        println!("{out}");
+        std::process::exit(code);
+    }
     let files: Vec<std::path::PathBuf> = args.iter().filter(|a| !a.starts_with("--")).map(Into::into).collect();
     let size = if args.iter().any(|a| a == "--petit") { [1500.0, 900.0] } else { [1800.0, 1050.0] };
     // Taking the place of an older window: its work is read before ours opens.
@@ -59,7 +65,10 @@ fn main() -> eframe::Result {
         // Tests: the local server from the start, with a known key, and scripted gestures.
         if let Some(i) = args.iter().position(|a| a == "--essai") {
             a.remote.gestures = true;
-            a.serve(args.get(i + 1).and_then(|p| p.strip_prefix("--port=")).and_then(|p| p.parse().ok()).unwrap_or(0), args.get(i + 2).and_then(|k| k.strip_prefix("--cle=")).map(Into::into));
+            match args.get(i + 1).and_then(|p| p.strip_prefix("--port=")).and_then(|p| p.parse().ok()) {
+                Some(port) => a.serve(port, args.get(i + 2).and_then(|k| k.strip_prefix("--cle=")).map(Into::into)),
+                None => a.connect(), // as by the button
+            }
         }
         Ok(Box::new(a))
     }))

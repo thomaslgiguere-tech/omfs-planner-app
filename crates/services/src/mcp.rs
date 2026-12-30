@@ -1,5 +1,6 @@
 //! A small local server for an AI assistant (Model Context Protocol over HTTP). Off unless the user turns it on;
-//! listens on this computer only, and only answers those who have the key of the moment.
+//! listens on this computer only, and only answers those who have its key. The key stays the same from one day to the
+//! next, in a file only this user can read: an assistant connected once finds the window again.
 use plan::json::Json;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,6 +19,54 @@ impl Drop for Server { fn drop(&mut self) { self.stop.store(true, Ordering::Rela
 
 /// Unguessable: the standard library seeds its hashers from the system's random source.
 fn new_key() -> String { (0..2).map(|k| { let mut h = std::hash::RandomState::new().build_hasher(); h.write_u32(k); format!("{:016x}", h.finish()) }).collect() }
+
+/// Where the window that answers can be found: its port and its key.
+fn door() -> std::path::PathBuf { crate::system::settings_folder().join("assistant.json") }
+pub fn known() -> Option<(u16, String)> {
+    let j = Json::parse(&std::fs::read_to_string(door()).ok()?).ok()?;
+    let Json::Num(p) = j.get("port") else { return None };
+    Some((*p as u16, j.get("key").text().filter(|k| !k.is_empty())?.into()))
+}
+/// Written once the window listens, for `ask` and for the next time.
+pub fn publish(s: &Server) -> Result<(), String> {
+    let f = door();
+    let text = Json::obj([("port", Json::Num(s.port as f64)), ("key", Json::str(s.key.as_str()))]).write();
+    let mut o = std::fs::File::options();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
+    std::fs::create_dir_all(f.parent().unwrap()).and_then(|_| o.open(&f)).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| e.to_string())
+}
+
+/// From a terminal, for an assistant whose tools were loaded before the window was connected: one question to the
+/// window that answers. Without a tool: what can be asked. A picture is written to a file, whose path is the answer.
+pub fn ask(tool: Option<&str>, args: &str) -> Result<String, String> {
+    const NONE: &str = "Aucune fenêtre branchée : dans OMFS Planner, ouvrez « Assistant IA (MCP) » et cliquez « Brancher un assistant »";
+    let (port, key) = known().ok_or(NONE)?;
+    let args = Json::parse(if args.trim().is_empty() { "{}" } else { args }).map_err(|e| format!("arguments (JSON) : {e}"))?;
+    let (method, params) = match tool { Some(t) => ("tools/call", Json::obj([("name", Json::str(t)), ("arguments", args)])), None => ("tools/list", Json::obj([])) };
+    let body = Json::obj([("jsonrpc", Json::str("2.0")), ("id", Json::Num(1.0)), ("method", Json::str(method)), ("params", params)]).write();
+    let mut s = TcpStream::connect(("127.0.0.1", port)).map_err(|_| NONE)?;
+    let lost = |e: std::io::Error| format!("La fenêtre n'a pas répondu : {e}");
+    write!(s, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).map_err(lost)?;
+    s.shutdown(std::net::Shutdown::Write).map_err(lost)?;
+    let mut t = String::new();
+    s.read_to_string(&mut t).map_err(lost)?;
+    let (head, body) = t.split_once("\r\n\r\n").ok_or("Réponse illisible")?;
+    if !head.starts_with("HTTP/1.1 200") { return Err(NONE.into()); }
+    let j = Json::parse(body)?;
+    if let Some(e) = j.get("error").get("message").text() { return Err(e.into()); }
+    let r = j.get("result");
+    if tool.is_none() { return Ok(r.get("tools").list().iter().map(|t| format!("{} : {}\n    {}", t.get("name").text().unwrap_or(""), t.get("description").text().unwrap_or(""), t.get("inputSchema").get("properties").write())).collect::<Vec<_>>().join("\n")); }
+    let c = r.get("content").list().first().cloned().unwrap_or(Json::Null);
+    if let Some(d) = c.get("data").text() {
+        let f = std::env::temp_dir().join(format!("omfs-planner-{}.png", std::process::id()));
+        std::fs::write(&f, unbase64(d)).map_err(|e| e.to_string())?;
+        return Ok(f.display().to_string());
+    }
+    let text = c.get("text").text().unwrap_or("").to_string();
+    if *r.get("isError") == Json::Bool(true) { Err(text) } else { Ok(text) }
+}
 
 pub fn start(port: u16, key: Option<String>, tools: Json, ask: impl Fn(Call) + Send + Sync + 'static) -> Result<Server, String> {
     let l = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("Port {port} : {e}"))?;
@@ -107,6 +156,11 @@ pub fn base64(b: &[u8]) -> String {
     out
 }
 
+fn unbase64(t: &str) -> Vec<u8> {
+    let v: Vec<u32> = t.bytes().filter_map(|c| Some(match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, _ => return None } as u32)).collect();
+    v.chunks(4).flat_map(|c| { let n = (0..4).fold(0, |n, k| n << 6 | c.get(k).unwrap_or(&0)); n.to_be_bytes()[1..c.len().max(1)].to_vec() }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +173,9 @@ mod tests {
         s.read_to_string(&mut t).unwrap();
         t
     }
+
+    #[test]
+    fn pictures_come_back_whole() { for n in 0..9u8 { let b: Vec<u8> = (0..n).map(|k| k.wrapping_mul(97)).collect(); assert_eq!(unbase64(&base64(&b)), b); } }
 
     #[test]
     fn answers_only_the_key() {

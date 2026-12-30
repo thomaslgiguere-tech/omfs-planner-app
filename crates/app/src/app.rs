@@ -466,7 +466,20 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) { self.play(raw); }
+    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+        self.play(raw);
+        // The toolkit was built without the computer's clipboard: what it pastes is only its own last text.
+        for e in &mut raw.events { if let egui::Event::Paste(t) = e { *t = services::system::pasted().unwrap_or_default(); } }
+        raw.events.retain(|e| !matches!(e, egui::Event::Paste(t) if t.is_empty()));
+    }
+
+    fn output_hook(&mut self, _: &egui::Context, out: &mut egui::FullOutput) {
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c && let Err(e) = services::system::copy(t) { self.warn(format!("Rien n'a été copié : {e}")); }
+        }
+        // It pastes nothing at all while it holds no text of its own.
+        if self.frame == 1 { out.platform_output.commands.push(egui::OutputCommand::CopyText(" ".into())); }
+    }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();

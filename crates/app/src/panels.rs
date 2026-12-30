@@ -777,10 +777,13 @@ fn assistant(app: &mut App, ui: &mut Panel) {
     help(ui, "Permet à un assistant (Claude, par exemple) de voir ce cas, d'en lire l'état et d'utiliser les mêmes commandes que vous. Chaque geste s'annule avec Cmd+Z.");
     bad(ui, "L'assistant envoie en ligne ce qu'il voit : seulement avec un cas anonymisé");
     match app.remote.server.as_ref().map(|s| (s.port, s.key.clone())) {
-        None => if wide(ui, "Brancher un assistant").on_hover_text("Écoute seulement sur cet ordinateur, avec une clé neuve à chaque fois").clicked() { app.serve(8737, None); },
+        None => if wide(ui, "Brancher un assistant").on_hover_text("Écoute seulement sur cet ordinateur, et seulement qui a sa clé").clicked() { app.connect(); },
         Some((port, key)) => {
             good(ui, format!("Branché sur cet ordinateur, port {port}. {} demandes", app.remote.calls_seen));
-            if ui.button("Copier la commande pour Claude Code").clicked() { ui.ctx().copy_text(format!("claude mcp add --transport http omfs-planner http://127.0.0.1:{port}/mcp --header \"Authorization: Bearer {key}\"")); app.say("Commande copiée"); }
+            if wide(ui, "Copier pour une conversation").on_hover_text("Un message à coller dans une conversation Claude Code de cet ordinateur, même déjà ouverte").clicked() { ui.ctx().copy_text(crate::remote::message()); app.say("Copié : collez-le dans la conversation Claude Code"); }
+            help(ui, "À coller dans une conversation Claude Code, même déjà ouverte.");
+            if ui.button("Copier la commande pour le Terminal").on_hover_text("À faire une seule fois : les prochaines conversations Claude Code auront les outils d'elles-mêmes").clicked() { ui.ctx().copy_text(crate::remote::command(port, &key)); app.say("Copié : collez-la dans le Terminal, puis ouvrez une nouvelle conversation"); }
+            help(ui, "Une seule fois, dans le Terminal. Les conversations ouvertes ensuite verront cette fenêtre dès qu'elle est branchée.");
             if ui.button("Débrancher").clicked() { app.remote.server = None; }
         }
     }

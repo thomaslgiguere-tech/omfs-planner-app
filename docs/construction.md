@@ -191,7 +191,7 @@ Deux remarques :
 
 **Le serveur MCP (2.8).**
 - **Désactivé par défaut**, à activer pour la séance ; un témoin reste visible tant qu'il est actif.
-- **Local seulement** : il n'accepte que cet ordinateur, avec une clé propre à la séance.
+- **Local seulement** : il n'accepte que cet ordinateur, avec une clé. Elle reste la même d'une séance à l'autre, dans un fichier que seul ton compte peut lire : un assistant branché une fois retrouve la fenêtre.
 - **Trois capacités** : capturer la vue, lire l'état du cas, exécuter une commande. Il passe par la même liste de commandes
   annulables que l'interface : aucun accès direct au noyau, aux fichiers ou à du code libre.
 - Un os verrouillé reste verrouillé pour l'agent aussi.

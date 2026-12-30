@@ -1,4 +1,4 @@
-//! What differs between Mac and Windows: choosing files, showing a folder.
+//! What differs between Mac and Windows: choosing files, showing a folder, the clipboard.
 use plan::json::Json;
 use std::path::PathBuf;
 use std::process::Command;
@@ -32,6 +32,22 @@ pub fn choose(title: &str, ask: Ask, kinds: &[&str]) -> Vec<PathBuf> {
     let all = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.Windows.Forms;{script}");
     let Ok(out) = Command::new("powershell").args(["-NoProfile", "-STA", "-Command", &all]).output() else { return vec![] };
     String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.trim().is_empty()).map(|l| PathBuf::from(l.trim())).collect()
+}
+
+/// The computer's clipboard, through its own small programs: the window's toolkit keeps its texts to itself.
+pub fn copy(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let (mut c, bytes) = if cfg!(target_os = "macos") { (Command::new("/usr/bin/pbcopy"), text.as_bytes().to_vec()) } else { (Command::new("clip"), "\u{feff}".encode_utf16().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()) };
+    // Opened from the Finder, nothing says how accents are written.
+    let mut p = c.env("LC_ALL", "en_US.UTF-8").stdin(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    p.stdin.take().unwrap().write_all(&bytes).map_err(|e| e.to_string())?;
+    if p.wait().map_err(|e| e.to_string())?.success() { Ok(()) } else { Err("presse-papiers inaccessible".into()) }
+}
+pub fn pasted() -> Option<String> {
+    let mut c = if cfg!(target_os = "macos") { Command::new("/usr/bin/pbpaste") } else { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8;Get-Clipboard -Raw"]); c };
+    let out = c.env("LC_ALL", "en_US.UTF-8").output().ok()?;
+    let t = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    (!t.is_empty()).then_some(t)
 }
 
 /// Where this computer keeps the application's own settings: never anything about a patient (the copy of unsaved work
