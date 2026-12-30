@@ -161,3 +161,11 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **112.** Une surface ouverte quelconque peut être fermée sur un socle, pas seulement une empreinte. Pas essayé dans la fenêtre.
 - [ ] **113.** La fenêtre des mouvements se prend n'importe où et suit la souris. Elle reste dans la vue 3D et garde sa place d'une séance à l'autre. Double-clic : retour en bas à droite.
 - [ ] **114.** Tirer un coin agrandit ou réduit tout, texte compris. Elle ne paraît toujours que pendant un mouvement non verrouillé.
+
+## P. Séparer les pièces d'un STL (2026-12-29)
+
+- [ ] **115.** « Séparer les pièces », en haut de « Mode création » : chaque objet du fichier devient un objet à part, avec sa couleur. L'original est caché et intact.
+- [ ] **116.** Les objets s'appellent « nom · 1 », « nom · 2 »…, du plus grand au plus petit : un STL ne garde pas les noms de Blender. À renommer dans « Objets ».
+- [ ] **117.** Deux objets qui se touchent par un bord ou une face sont séparés aussi. Deux objets unis dans Blender avant l'export restent ensemble.
+- [ ] **118.** Une cavité reste avec l'objet qui l'entoure. Ce qui mesure moins de 2 mm va dans un objet « miettes », caché. Bonne limite ? 60 objets au plus ; les plus petits en trop vont avec les miettes.
+- [ ] **119.** « Réparer » fond les objets contenus l'un dans l'autre ; l'application le dit maintenant. Sur une copie déjà fondue, « Séparer les pièces » reprend l'original.

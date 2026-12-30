@@ -69,6 +69,12 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
     ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(app.job.is_none(), plan_button("Ajouter un STL…")).on_hover_text("N'importe quel STL. On peut aussi le glisser dans la fenêtre").clicked() { crate::panels::ask_files(app); }
         let Some(id) = at else { return };
+        if ui.add_enabled(app.job.is_none(), plan_button("Séparer les pièces")).on_hover_text("Un STL qui contient plusieurs objets : chacun devient un objet à part, avec sa couleur, même ceux cachés à l'intérieur. L'original est caché et intact").clicked() {
+            app.stop_brush();
+            app.tool = Tool::None;
+            app.show.handles = false;
+            app.run("Séparer les pièces", Box::new(move |c, p| studio::split(c, id, p)));
+        }
         if ui.button("Copier").on_hover_text("Une copie libre ; l'original est caché").clicked() { app.stop_brush(); if let Some(n) = app.now("Copier", |c| guide::copy(c, id)) { app.selected = Some(n); } }
         let on = app.show.handles && app.selected == Some(id) && app.case().get(id).is_some_and(|o| !o.locked);
         if toggle(ui, on, "Déplacer").on_hover_text("Flèches et anneaux. Au clavier : G et R").clicked() {
@@ -190,12 +196,11 @@ fn clean(app: &mut App, ui: &mut Panel, id: Id) {
     let (open, pieces) = app.ui.more.studio.state.unwrap().1;
     help(ui, format!("{} triangles", crate::panels::thousands(tris)));
     mark(ui, open == 0, if open == 0 { "Surface fermée".into() } else { format!("{} bords ouverts", crate::panels::thousands(open)) });
-    if pieces > 1 { help(ui, format!("{} morceaux", crate::panels::thousands(pieces))); }
+    if pieces > 1 { help(ui, format!("{} morceaux. Plusieurs objets dans ce fichier ? « Séparer les pièces », en haut, avant de réparer", crate::panels::thousands(pieces))); }
     let free = app.job.is_none();
     let run = |app: &mut App, name: &str, f: fn(&mut Case, Id, &kernel::Progress) -> Result<String, String>| { app.stop_brush(); if let Some(id) = mine(app, id, true) { app.run(name, Box::new(move |c, p| f(c, id, p))); } };
     ui.add_enabled_ui(free, |ui| ui.horizontal_wrapped(|ui| {
         if ui.button("Réparer").on_hover_text("Ferme les petits trous, enlève les miettes et les bulles").clicked() { run(app, "Réparer", |c, id, _| studio::mend(c, id)); }
-        if ui.add_enabled(pieces > 1, plan_button("Séparer les morceaux")).on_hover_text("Chaque morceau devient un objet").clicked() { run(app, "Séparer les morceaux", |c, id, _| studio::split(c, id)); }
     }));
     if open > 0 && ui.add_enabled(free, plan_button("Fermer sur un socle")).on_hover_text("Pour une empreinte : parois droites et base plate, sans bouger un seul point de sa surface").clicked() { app.stop_brush(); app.run("Modèle sur socle", Box::new(move |c, p| model::make(c, id, p))); }
     app.number(ui, "Finesse", fine(0.1, 1.0), |c| c.guide.cell, |c, v| c.guide.cell = v);

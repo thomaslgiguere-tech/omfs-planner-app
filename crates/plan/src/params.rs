@@ -81,6 +81,12 @@ pub const GUIDE_REMESH_VOXEL: f64 = 0.2;
 pub const TOOTH_BONE_GAP: f64 = 1.0;
 /// mm, grid of the distances the filler is computed on
 pub const TOOTH_BONE_VOXEL: f64 = 0.2;
+/// mm across: what is smaller is not made an object when a file is taken apart
+pub const SPLIT_CRUMB: f64 = 2.0;
+/// objects made at most from one file; the smallest go with the crumbs
+pub const SPLIT_MOST: usize = 60;
+/// one after the other, so that neighbours are told apart
+pub const SPLIT_COLORS: [[f32; 4]; 8] = [[0.90, 0.78, 0.66, 1.0], [0.45, 0.68, 0.92, 1.0], [0.95, 0.62, 0.35, 1.0], [0.50, 0.80, 0.55, 1.0], [0.80, 0.55, 0.85, 1.0], [0.92, 0.82, 0.38, 1.0], [0.40, 0.78, 0.78, 1.0], [0.92, 0.55, 0.60, 1.0]];
 /// edges: bigger holes of the bone or teeth are not closed (error instead)
 pub const TOOTH_BONE_HOLE: usize = 60;
 /// mm3: loose crumbs smaller than this are left out of the model

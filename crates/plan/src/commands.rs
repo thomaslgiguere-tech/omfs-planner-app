@@ -192,7 +192,7 @@ pub static ALL: &[Command] = commands! {
     "zone_push" "Pousser la zone peinte" "object, by (mm, négatif : creuser)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::push(c, id, a.num("by")?) };
     "zone_shell" "Coque depuis la zone peinte" "object, gap, thickness" |c, _, a| { let id = a.object(c, "object")?; crate::studio::shell(c, id, a.num("gap")?, a.num("thickness")?).map(|_| String::new()) };
     "mend" "Réparer le maillage" "object" |c, _, a| { let id = a.object(c, "object")?; crate::studio::mend(c, id) };
-    "split_pieces" "Séparer les morceaux" "object" |c, _, a| { let id = a.object(c, "object")?; crate::studio::split(c, id) };
+    "split_pieces" "Séparer les pièces" "object" |c, p, a| { let id = a.object(c, "object")?; crate::studio::split(c, id, p) };
     "lighten" "Alléger le maillage" "object, by (mm)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::lighten(c, id, a.num("by")?) };
     "copy" "Copie modifiable" "object" |c, _, a| { let id = a.object(c, "object")?; guide::copy(c, id)?; Ok(String::new()) };
     "text" "Écrire sur une pièce" "object, a [x,y,z], b [x,y,z], normal [x,y,z] ; réglages dans writing.next" |c, _, a| { let id = a.object(c, "object")?; let t = c.writing.next.clone(); parts::write(c, id, a.point("a")?, a.point("b")?, a.point("normal")?, &t) };

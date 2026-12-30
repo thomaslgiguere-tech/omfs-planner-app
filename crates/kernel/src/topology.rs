@@ -86,20 +86,73 @@ pub fn components(n: usize, tris: &[Tri]) -> (Vec<u32>, usize) {
     (ids, number.len())
 }
 
+/// Piece number of each triangle, solids that only touch counted apart: files merge the points two of them have in
+/// common, so that along a common edge four faces or more meet. There, the two faces around the same matter go together.
+pub fn solids(m: &Mesh) -> (Vec<u32>, usize) {
+    // Every use of an edge: its ends, the triangle, the way it runs.
+    let mut e: Vec<(u64, u32, bool)> = m.tris.par_iter().enumerate().flat_map_iter(|(i, t)| {
+        [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].map(|(a, b)| ((a.min(b) as u64) << 32 | a.max(b) as u64, i as u32, a < b))
+    }).collect();
+    e.par_sort_unstable();
+    let mut j = Joined((0..m.tris.len() as u32).collect());
+    let shared: Vec<&[(u64, u32, bool)]> = e.chunk_by(|a, b| a.0 == b.0).filter(|c| {
+        if c.len() == 2 { j.join(c[0].1, c[1].1); }
+        c.len() > 2
+    }).collect();
+    // Patches between those edges, put together by what most of their common edge says: one flat triangle may be wrong.
+    let mut votes: HashMap<(u32, u32), (f64, f64)> = HashMap::new();
+    for c in shared {
+        let (a, b) = (m.verts[(c[0].0 >> 32) as usize].as_dvec3(), m.verts[c[0].0 as u32 as usize].as_dvec3());
+        let length = a.distance(b);
+        let u = (b - a) / length;
+        let x = u.any_orthonormal_vector();
+        let y = u.cross(x);
+        let mut l: Vec<(i64, bool, u32)> = c.iter().map(|&(k, t, along)| {
+            let far = m.tris[t as usize].into_iter().find(|&i| i != (k >> 32) as u32 && i != k as u32).unwrap_or(k as u32);
+            let d = m.verts[far as usize].as_dvec3() - a;
+            // Two faces lying on one another: the one that closes its solid comes before the one that opens the next.
+            ((d.dot(y).atan2(d.dot(x)) / SAME_ANGLE).round() as i64, !along, t)
+        }).collect();
+        l.sort_unstable();
+        let mut mate = vec![usize::MAX; l.len()];
+        let mut open: Vec<usize> = vec![];
+        // Matter goes from a face running backwards to the next one running forwards; twice round, for the one astride.
+        for k in (0..l.len()).chain(0..l.len()) {
+            if mate[k] != usize::MAX { continue; }
+            if l[k].1 { if !open.contains(&k) { open.push(k); } } else if let Some(o) = open.pop() { (mate[k], mate[o]) = (o, k); }
+        }
+        for p in 0..l.len() { for q in p + 1..l.len() {
+            let (r, s) = (j.root(l[p].2), j.root(l[q].2));
+            if r == s { continue; }
+            let v = votes.entry((r.min(s), r.max(s))).or_default();
+            if mate[p] == q { v.0 += length } else { v.1 += length }
+        } }
+    }
+    for ((a, b), (yes, no)) in votes { if yes > no { j.join(a, b); } }
+    let mut number = HashMap::new();
+    let ids = (0..m.tris.len() as u32).map(|t| { let k = number.len() as u32; *number.entry(j.root(t)).or_insert(k) }).collect();
+    (ids, number.len())
+}
+/// rad, faces closer than this around an edge lie on one another
+const SAME_ANGLE: f64 = 2e-3;
+
 /// Separate pieces, largest number of triangles first.
-pub fn pieces(m: &Mesh) -> Vec<Mesh> {
-    let (ids, n) = components(m.verts.len(), &m.tris);
+pub fn pieces(m: &Mesh) -> Vec<Mesh> { sorted(m, components(m.verts.len(), &m.tris)) }
+/// The same, solids that only touch taken apart.
+pub fn solid_pieces(m: &Mesh) -> Vec<Mesh> { sorted(m, solids(m)) }
+fn sorted(m: &Mesh, (ids, n): (Vec<u32>, usize)) -> Vec<Mesh> {
     if n == 1 { return vec![Mesh::new(m.verts.clone(), m.tris.clone())]; }
     let mut sorted: Vec<(u32, Vec<Tri>)> = (0..n as u32).map(|k| (k, vec![])).collect();
     for (t, id) in m.tris.iter().zip(ids) { sorted[id as usize].1.push(*t); }
     sorted.sort_by_key(|(k, t)| (std::cmp::Reverse(t.len()), *k));
-    let mut number = vec![u32::MAX; m.verts.len()];
-    sorted.into_iter().map(|(_, mut tris)| {
+    // Solids that touch share vertices: each has its own numbers.
+    let mut number = vec![(u32::MAX, 0u32); m.verts.len()];
+    sorted.into_iter().map(|(piece, mut tris)| {
         let mut verts = Vec::new();
         for i in tris.iter_mut().flatten() {
             let k = &mut number[*i as usize];
-            if *k == u32::MAX { *k = verts.len() as u32; verts.push(m.verts[*i as usize]); }
-            *i = *k;
+            if k.0 != piece { *k = (piece, verts.len() as u32); verts.push(m.verts[*i as usize]); }
+            *i = k.1;
         }
         Mesh::new(verts, tris)
     }).collect()

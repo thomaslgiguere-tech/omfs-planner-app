@@ -262,7 +262,9 @@ impl App {
                         let before: BTreeSet<Id> = self.case().objects.iter().map(|o| o.id).collect();
                         self.editor.commit(&j.label, case);
                         // What was just made is what one works on next.
-                        if let Some(o) = self.case().objects.iter().rev().find(|o| !before.contains(&o.id) && !o.locked && o.visible) { self.selected = Some(o.id); }
+                        let new = |o: &&plan::case::Object| !before.contains(&o.id) && !o.locked && o.visible;
+                        let c = self.case();
+                        if let Some(o) = c.at(c.guide.target).filter(new).or_else(|| c.objects.iter().rev().find(new)) { self.selected = Some(o.id); }
                         self.say(said);
                         if first { self.settle(); }
                     }

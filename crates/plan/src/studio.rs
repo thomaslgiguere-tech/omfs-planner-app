@@ -301,27 +301,82 @@ pub fn mend(case: &mut Case, id: Id) -> Result<String, String> {
     let o = case.get(id).ok_or("Pièce introuvable")?;
     let was = state(o);
     let turned = righted(parts::base(o));
+    let solids = topology::pieces(parts::base(o)).iter().filter(|m| m.volume() >= CRUMB_VOLUME).count();
     let m = solid::sound(turned.as_ref().unwrap_or(parts::base(o)), CRUMB_VOLUME).map_err(|e| format!("Réparation impossible : {e}"))?.finish()?.mesh;
     parts::set_base(case, id, m)?;
     guide::by_hand(case, id);
     let now = state(case.get(id).unwrap());
+    if solids > now.1 { return Ok(format!("Réparé, mais {solids} pièces n'en font plus que {} : pour les garder, Cmd+Z puis « Séparer les pièces »", now.1)); }
     Ok(format!("Réparé : {} bords ouverts fermés, {} miettes enlevées", was.0, was.1.saturating_sub(now.1)))
 }
 
-/// Every loose piece an object of its own; the biggest stays.
-pub fn split(case: &mut Case, id: Id) -> Result<String, String> {
-    const MOST: usize = 30;
-    let o = case.get(id).ok_or("Pièce introuvable")?;
-    let mut l = topology::pieces(parts::base(o));
-    if l.len() < 2 { return Err("Cette pièce est d'un seul morceau".into()); }
-    if l.len() > MOST { return Err(format!("{} morceaux : réparez d'abord le maillage pour enlever les miettes", l.len())); }
-    l.sort_by(|a, b| b.volume().total_cmp(&a.volume()));
-    let (name, role, pose, color, n) = (o.name.clone(), o.role, o.pose, o.color, l.len());
-    let mut l = l.into_iter();
-    parts::set_base(case, id, l.next().unwrap())?;
-    guide::by_hand(case, id);
-    for (k, m) in l.enumerate() { let o = case.add(&format!("{name} (morceau {})", k + 2), role, m); (o.pose, o.color) = (pose, color); }
-    Ok(format!("{n} morceaux séparés"))
+/// One file holding a whole scene: every solid in it becomes an object of its own, biggest first, even those inside
+/// another. The object itself is hidden and stays as it was. Inner voids go with the solid around them. A copy already
+/// melted into one piece: its original is taken instead.
+pub fn split(case: &mut Case, id: Id, p: &Progress) -> Result<String, String> {
+    p.say("Recherche des pièces");
+    let o = case.get(id).ok_or("Objet introuvable")?;
+    let (mut from, mut found) = (id, pieces(&o.mesh, p)?);
+    if found.0.len() < 2 && let Some(source) = case.at(o.of).filter(|s| s.id != id) {
+        let l = pieces(&source.mesh, p)?;
+        if l.0.len() > 1 { (from, found) = (source.id, l); }
+    }
+    let (l, crumbs) = found;
+    if l.len() < 2 { return Err("Cet objet est d'une seule pièce".into()); }
+    let o = case.get(from).unwrap();
+    let (name, pose, role) = (o.name.clone(), o.pose, if o.role.locked() || o.role == Role::Scan { Role::Other } else { o.role });
+    let (n, mut first) = (l.len(), None);
+    for (k, m) in l.into_iter().enumerate() {
+        let o = case.add(&format!("{name} · {}", k + 1), role, m);
+        (o.pose, o.color, o.locked) = (pose, SPLIT_COLORS[k % SPLIT_COLORS.len()], false);
+        first = first.or(Some(o.id));
+    }
+    let mut said = format!("{n} pièces séparées ; l'original est caché et intact");
+    if from != id { said = format!("{n} pièces séparées depuis « {name} » : la copie, elle, n'en avait plus qu'une. Les deux sont cachées"); }
+    if let Some(m) = crumbs {
+        let o = case.add(&format!("{name} · miettes"), role, m);
+        (o.pose, o.visible) = (pose, false);
+        said += ". Les miettes sont ensemble, cachées";
+    }
+    for i in [id, from] { case.get_mut(i).unwrap().visible = false; }
+    case.guide.target = first;
+    Ok(said)
+}
+
+/// The solids of a mesh, biggest first, and all that is too small to be one.
+fn pieces(m: &Mesh, p: &Progress) -> Result<(Vec<Mesh>, Option<Mesh>), String> {
+    let turned = righted(m);
+    let size = |m: &Mesh| (m.max - m.min).length() as f64;
+    let (l, mut crumbs): (Vec<Mesh>, Vec<Mesh>) = topology::solid_pieces(turned.as_ref().unwrap_or(m)).into_iter().partition(|m| size(m) >= SPLIT_CRUMB && m.tris.len() > 3);
+    p.check()?;
+    // Faces turned inwards: a void when a solid holds it, a solid written the wrong way round otherwise.
+    let (voids, mut l): (Vec<Mesh>, Vec<Mesh>) = l.into_iter().partition(|m| m.volume() < 0.0 && kernel::repair::is_closed(&m.tris));
+    l.sort_by(|a, b| a.volume().total_cmp(&b.volume()));
+    let mut inside: Vec<Vec<Mesh>> = l.iter().map(|_| vec![]).collect();
+    let small = std::mem::take(&mut crumbs);
+    for v in voids.into_iter().chain(small) {
+        p.check()?;
+        let void = v.volume() < 0.0 && kernel::repair::is_closed(&v.tris);
+        let holder = if void { l.iter().position(|s| holds(s, &v)) } else { None };
+        match holder {
+            Some(k) => inside[k].push(v),
+            None if void && size(&v) >= SPLIT_CRUMB => { l.push(righted(&v).unwrap_or(v)); inside.push(vec![]); }
+            None => crumbs.push(v),
+        }
+    }
+    let mut l: Vec<Mesh> = l.into_iter().zip(inside).map(|(s, i)| if i.is_empty() { s } else { Mesh::joined(std::iter::once(&s).chain(&i)) }).collect();
+    l.sort_by(|a, b| size(b).total_cmp(&size(a)));
+    if l.len() > SPLIT_MOST { crumbs.extend(l.split_off(SPLIT_MOST)); }
+    let crumbs = (!crumbs.is_empty()).then(|| Mesh::joined(crumbs.iter()));
+    Ok((l, crumbs))
+}
+
+/// `v` lies in the matter of `s`, going by most of a few of its points.
+fn holds(s: &Mesh, v: &Mesh) -> bool {
+    if v.min.cmplt(s.min).any() || v.max.cmpgt(s.max).any() { return false; }
+    let step = (v.verts.len() / 5).max(1);
+    let l: Vec<bool> = v.verts.iter().step_by(step).map(|p| s.signed_distance(*p) < 0.0).collect();
+    l.iter().filter(|x| **x).count() * 2 > l.len()
 }
 
 pub fn lighten(case: &mut Case, id: Id, by: f64) -> Result<String, String> {
@@ -494,12 +549,46 @@ mod tests {
         assert_eq!(state(c.get(id).unwrap()), (3, 3));
         mend(&mut c, id).unwrap();
         assert_eq!(state(c.get(id).unwrap()), (0, 2));
-        split(&mut c, id).unwrap();
-        assert!(whole(&c, id) && c.named("Sale (morceau 2)").is_some());
+        split(&mut c, id, &Default::default()).unwrap();
+        assert!(!c.get(id).unwrap().visible && whole(&c, c.named("Sale · 1").unwrap().id) && c.named("Sale · 2").is_some() && c.named("Sale · 3").is_none());
+        let id = c.named("Sale · 1").unwrap().id;
         let was = parts::base(c.get(id).unwrap()).clone();
         lighten(&mut c, id, 0.05).unwrap();
         let now = parts::base(c.get(id).unwrap());
         assert!(now.tris.len() < was.tris.len() * 3 / 4 && now.verts.iter().all(|v| was.nearest(*v).distance < 0.06) && whole(&c, id), "{} {}", was.tris.len(), now.tris.len());
+    }
+
+    #[test]
+    fn a_whole_scene_in_one_file_is_taken_apart() {
+        let mut c = Case::default();
+        let slab = |at: Vec3, s: f64| shapes::slab(at.as_dvec3(), [DVec3::X, DVec3::Y, DVec3::Z], DVec3::splat(s));
+        let inward = |m: Mesh| Mesh::new(m.verts.clone(), m.tris.iter().map(|t| [t[0], t[2], t[1]]).collect());
+        // A big block with a void, a block inside its matter, two blocks sharing a face, two sharing an edge, a crumb.
+        let l = [slab(Vec3::ZERO, 40.0), inward(slab(Vec3::X * 10.0, 6.0)), slab(Vec3::X * -10.0, 8.0),
+            slab(Vec3::X * 100.0, 10.0), slab(Vec3::X * 110.0, 10.0), slab(Vec3::new(0.0, 100.0, 0.0), 12.0), slab(Vec3::new(12.0, 112.0, 0.0), 12.0), slab(Vec3::Y * -90.0, 0.4)];
+        let corners: Vec<Vec3> = l.iter().flat_map(|m| (0..m.tris.len() as u32).flat_map(|t| m.corners(t))).collect();
+        // As read from an STL: the points the blocks have in common are merged.
+        let id = c.add("Peau", Role::Skin, Mesh::from_corners(&corners).unwrap()).id;
+        assert!(topology::pieces(&c.get(id).unwrap().mesh).len() < l.len());
+        let whole_volume = volume(&c, id);
+        split(&mut c, id, &Default::default()).unwrap();
+        let got: Vec<&Object> = c.objects.iter().filter(|o| o.id != id && o.visible).collect();
+        let mut v: Vec<f64> = got.iter().map(|o| o.mesh.volume().round()).collect();
+        v.sort_by(f64::total_cmp);
+        assert_eq!(v, [512.0, 1000.0, 1000.0, 1728.0, 1728.0, 64000.0 - 216.0]);
+        assert!(got.iter().all(|o| kernel::repair::is_closed(&o.mesh.tris) && o.role == Role::Other && !o.locked));
+        assert!((c.objects.iter().filter(|o| o.id != id).map(|o| o.mesh.volume()).sum::<f64>() - whole_volume).abs() < 0.01, "nothing is lost");
+        assert!(!c.get(id).unwrap().visible && c.named("Peau · miettes").is_some_and(|o| !o.visible));
+
+        // A copy that a repair melted into one piece: the original is taken apart.
+        let mut c = Case::default();
+        let id = c.add("Scène", Role::Skin, Mesh::from_corners(&corners[..108]).unwrap()).id;
+        let copy = guide::copy(&mut c, id).unwrap();
+        assert!(mend(&mut c, copy).unwrap().contains("Séparer les pièces"));
+        split(&mut c, copy, &Default::default()).unwrap();
+        assert!(c.objects.iter().filter(|o| o.visible).count() == 2 && !c.get(copy).unwrap().visible);
+        let one = c.named("Scène · 2").unwrap().id;
+        assert!(split(&mut c, one, &Default::default()).is_err());
     }
 
     #[test]
