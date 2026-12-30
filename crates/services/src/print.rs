@@ -9,7 +9,7 @@ use plan::json::Json;
 use plan::params::*;
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -102,7 +102,7 @@ impl Drop for Work { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.
 fn run(program: &Path, args: &[&str], log: &Path, halt: &Halt) -> Result<String, String> {
     let name = program.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let out = std::fs::File::create(log).map_err(|e| e.to_string())?;
-    let mut c = Command::new(program).args(args).stdin(Stdio::null()).stderr(out.try_clone().map_err(|e| e.to_string())?).stdout(out).spawn().map_err(|e| format!("{name} : {e}"))?;
+    let mut c = crate::system::program(program).args(args).stdin(Stdio::null()).stderr(out.try_clone().map_err(|e| e.to_string())?).stdout(out).spawn().map_err(|e| format!("{name} : {e}"))?;
     let start = Instant::now();
     let status = loop {
         if let Some(s) = c.try_wait().map_err(|e| e.to_string())? { break s; }

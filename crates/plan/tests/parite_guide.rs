@@ -5,13 +5,15 @@
 mod both;
 use rayon::prelude::*;
 
-const KEPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/parite_guide");
+/// Read when it runs: the test program may have been taken to another computer (Windows).
+fn kept_in() -> String { std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into()) + "/tests/parite_guide" }
 
 #[test]
 fn every_part_has_the_figures_of_blender() {
-    let kept = both::json(format!("{KEPT}/blender.json"));
+    let at = kept_in();
+    let kept = both::json(format!("{at}/blender.json"));
     both::NAMES.par_iter().for_each(|name| {
-        let (parts, said) = both::parts(KEPT, name);
+        let (parts, said) = both::parts(&at, name);
         assert_eq!(said, "", "{name}");
         for (file, m) in parts {
             let (mine, theirs): (Vec<f64>, Vec<f64>) = (both::figures(&m), kept.get(&file).list().iter().map(|n| n.num().unwrap()).collect());

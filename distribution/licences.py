@@ -1,8 +1,9 @@
-"""Notices of the free software inside the Mac application: python licences.py > LICENCES-TIERCES.txt"""
+"""Notices of the free software inside the application: python licences.py [target, the Mac's by default] > LICENCES-TIERCES.txt"""
 import collections, json, pathlib, subprocess, sys
 
+target = sys.argv[1] if len(sys.argv) > 1 else "aarch64-apple-darwin"
 root = pathlib.Path(__file__).resolve().parent.parent
-meta = json.loads(subprocess.run(["cargo", "metadata", "--offline", "--format-version", "1", "--filter-platform", "aarch64-apple-darwin",
+meta = json.loads(subprocess.run(["cargo", "metadata", "--offline", "--format-version", "1", "--filter-platform", target,
                                   "--manifest-path", str(root / "Cargo.toml")], capture_output=True, check=True).stdout)
 packages = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}

@@ -1,4 +1,5 @@
 //! Splints and caps, the intermediate step, and the text tool shared by every printed part.
+use plan::params::CMD;
 use crate::app::App;
 use crate::app::Section;
 use crate::decor::{Decor, Extra};
@@ -251,7 +252,7 @@ fn solid(app: &mut App, ui: &mut Panel) {
         ui.push_id(id, |ui| ui.horizontal(|ui| {
             if eye(ui, seen).clicked() { app.now("Montrer ou cacher", |c| { c.get_mut(id).unwrap().visible = !seen; Ok(()) }); }
             if ui.selectable_label(now == Some(id), name).clicked() { app.selected = Some(id); if !seen { app.now("Montrer", |c| { c.get_mut(id).unwrap().visible = true; Ok(()) }); } app.redraw(); }
-            if cross(ui).on_hover_text("Supprimer. Cmd+Z la ramène").clicked() { app.now("Supprimer une gouttière", |c| { c.remove(id); Ok(()) }); }
+            if cross(ui).on_hover_text(format!("Supprimer. {CMD}+Z la ramène")).clicked() { app.now("Supprimer une gouttière", |c| { c.remove(id); Ok(()) }); }
         }));
     }
 }

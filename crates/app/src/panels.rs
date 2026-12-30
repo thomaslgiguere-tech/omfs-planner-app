@@ -1,4 +1,5 @@
 //! The top bar and the right-hand panels, in the add-on's order.
+use plan::params::CMD;
 use crate::app::{App, Section};
 use crate::camera::Axis;
 use crate::more::comma;
@@ -51,7 +52,7 @@ pub fn delete_selected(app: &mut App) {
     let Some(o) = app.object() else { return };
     if o.locked { let t = format!("{} est verrouillé : ouvrez son cadenas pour le supprimer", o.name); return app.warn(t); }
     let (id, name) = (o.id, o.name.clone());
-    if app.now("Supprimer", |c| { c.remove(id); Ok(()) }).is_some() { app.selected = None; app.say(format!("{name} supprimé   ·   Cmd+Z pour le ravoir")); }
+    if app.now("Supprimer", |c| { c.remove(id); Ok(()) }).is_some() { app.selected = None; app.say(format!("{name} supprimé   ·   {CMD}+Z pour le ravoir")); }
 }
 
 pub fn all(app: &mut App, ui: &mut Panel) {
@@ -121,14 +122,14 @@ fn top(app: &mut App, ui: &mut Panel) {
     egui::Panel::top("barre").show(ui, |ui| ui.horizontal(|ui| {
         ui.add_space(4.0);
         let free = app.job.is_none();
-        if ui.add_enabled(free, egui::Button::new("Ouvrir…")).on_hover_text("Un cas enregistré, des STL, un CBCT (Cmd+O). On peut aussi les glisser dans la fenêtre").clicked() { ask_files(app); }
-        if ui.add_enabled(free, egui::Button::new("Enregistrer")).on_hover_text("Cmd+S").clicked() { app.save(false); }
+        if ui.add_enabled(free, egui::Button::new("Ouvrir…")).on_hover_text(format!("Un cas enregistré, des STL, un CBCT ({CMD}+O). On peut aussi les glisser dans la fenêtre")).clicked() { ask_files(app); }
+        if ui.add_enabled(free, egui::Button::new("Enregistrer")).on_hover_text(format!("{CMD}+S")).clicked() { app.save(false); }
         ui.separator();
         let sculpting = app.session.as_ref().map(|s| (!s.undo.is_empty(), !s.redo.is_empty()));
         let back = app.editor.next_undo().map(|s| s.to_string());
         let on = app.editor.next_redo().map(|s| s.to_string());
-        if ui.add_enabled(free && (back.is_some() || sculpting.is_some_and(|s| s.0)), egui::Button::new("Annuler")).on_hover_text(format!("{} (Cmd+Z)", back.unwrap_or_default())).clicked() { app.undo(false); }
-        if ui.add_enabled(free && (on.is_some() || sculpting.is_some_and(|s| s.1)), egui::Button::new("Refaire")).on_hover_text(format!("{} (Cmd+Shift+Z)", on.unwrap_or_default())).clicked() { app.undo(true); }
+        if ui.add_enabled(free && (back.is_some() || sculpting.is_some_and(|s| s.0)), egui::Button::new("Annuler")).on_hover_text(format!("{} ({CMD}+Z)", back.unwrap_or_default())).clicked() { app.undo(false); }
+        if ui.add_enabled(free && (on.is_some() || sculpting.is_some_and(|s| s.1)), egui::Button::new("Refaire")).on_hover_text(format!("{} ({CMD}+Shift+Z)", on.unwrap_or_default())).clicked() { app.undo(true); }
         ui.separator();
         ui.label("Objet actif");
         let name = app.object().map_or("aucun".to_string(), |o| o.name.clone());
@@ -150,7 +151,7 @@ fn top(app: &mut App, ui: &mut Panel) {
                 let mut on = app.refresh.auto;
                 if ui.checkbox(&mut on, "Actualiser toute seule").on_hover_text("Dès qu'une nouvelle version est prête et que vous ne touchez à rien. Sinon, un bouton « Actualiser » apparaît").changed() { app.set_auto_refresh(on); }
             });
-            if app.refresh.newer() && ui.add_enabled(app.job.is_none(), egui::Button::new(RichText::new("Actualiser").strong().color(Color32::WHITE)).fill(Color32::from_rgb(40, 105, 190))).on_hover_text("Une nouvelle version est prête. Votre travail, Cmd+Z et la vue restent comme ils sont").clicked() { app.refresh(); }
+            if app.refresh.newer() && ui.add_enabled(app.job.is_none(), egui::Button::new(RichText::new("Actualiser").strong().color(Color32::WHITE)).fill(Color32::from_rgb(40, 105, 190))).on_hover_text(format!("Une nouvelle version est prête. Votre travail, {CMD}+Z et la vue restent comme ils sont")).clicked() { app.refresh(); }
             if app.can_wire() { dirty |= ui.toggle_value(&mut app.show.wire, "Maillage").on_hover_text("Arêtes des triangles, et sommets quand on s'approche (W)").changed(); }
             let plan = !app.ui.more.print.open;
             if plan { dirty |= ui.toggle_value(&mut app.show.landmarks, "Repères").on_hover_text("Les garder toujours visibles. Sinon ils n'apparaissent que dans les panneaux qui s'en servent").changed(); }
@@ -341,7 +342,7 @@ fn objects(app: &mut App, ui: &mut Panel) {
         ui.horizontal(|ui| {
             help(ui, format!("{} triangles", thousands(tris)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Supprimer").on_hover_text("X. Cmd+Z le ramène").clicked() { delete_selected(app); }
+                if ui.button("Supprimer").on_hover_text(format!("X. {CMD}+Z le ramène")).clicked() { delete_selected(app); }
                 if ui.button("Copier").on_hover_text("Une copie libre, que l'on peut modifier ; l'original reste intact").clicked() { copy(app, id); }
             });
         });
@@ -775,7 +776,7 @@ pub fn opening(app: &mut App, ui: &mut Panel) {
 }
 
 fn assistant(app: &mut App, ui: &mut Panel) {
-    help(ui, "Permet à un assistant (Claude, par exemple) de voir ce cas, d'en lire l'état et d'utiliser les mêmes commandes que vous. Chaque geste s'annule avec Cmd+Z.");
+    help(ui, format!("Permet à un assistant (Claude, par exemple) de voir ce cas, d'en lire l'état et d'utiliser les mêmes commandes que vous. Chaque geste s'annule avec {CMD}+Z."));
     bad(ui, "L'assistant envoie en ligne ce qu'il voit : seulement avec un cas anonymisé");
     match app.remote.server.as_ref().map(|s| (s.port, s.key.clone())) {
         None => if wide(ui, "Brancher un assistant").on_hover_text("Écoute seulement sur cet ordinateur, et seulement qui a sa clé").clicked() { app.connect(); },

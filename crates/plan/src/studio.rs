@@ -385,7 +385,7 @@ pub fn mend(case: &mut Case, id: Id) -> Result<String, String> {
     parts::set_base(case, id, m)?;
     guide::by_hand(case, id);
     let now = state(case.get(id).unwrap());
-    if solids > now.1 { return Ok(format!("Réparé, mais {solids} pièces n'en font plus que {} : pour les garder, Cmd+Z puis « Séparer les pièces »", now.1)); }
+    if solids > now.1 { return Ok(format!("Réparé, mais {solids} pièces n'en font plus que {} : pour les garder, {CMD}+Z puis « Séparer les pièces »", now.1)); }
     Ok(format!("Réparé : {} bords ouverts fermés, {} miettes enlevées", was.0, was.1.saturating_sub(now.1)))
 }
 

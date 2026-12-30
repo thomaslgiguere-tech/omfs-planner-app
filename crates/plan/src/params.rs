@@ -1,6 +1,9 @@
 //! Clinical and hardware defaults, in one place: the add-on's `params.py`, value for value. Lengths in mm, angles in degrees.
 //! TO CONFIRM: to be checked with a supervisor before clinical use. Each one can be changed in the panel for a given case.
 
+/// The key that goes with the shortcuts on this computer, as written in the panels
+pub const CMD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+
 /// mm: CBCT teeth surface this far outside the bone counts as crown
 pub const REG_CROWN_BONE_CLEARANCE: f64 = 1.5;
 /// mm: scan vertices this close to the CBCT crowns are suggested

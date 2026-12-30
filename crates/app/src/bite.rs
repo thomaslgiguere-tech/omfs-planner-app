@@ -1,4 +1,5 @@
 //! Seating of the occlusion: its panel, its clicks and what it draws over the arches.
+use plan::params::CMD;
 use crate::app::{App, Section};
 use crate::decor::{Decor, Extra, rgba};
 use crate::gpu::Line;
@@ -376,7 +377,7 @@ fn segmental(app: &mut App, ui: &mut Panel) {
             });
         }));
     }
-    if ui.button("Recoller (refaire les traits)").on_hover_text("Les segments sont supprimés, les traits choisis restent. Cmd+Z les ramène").clicked() { app.now("Recoller les segments", |c| { segments::unsplit(c); Ok(()) }); }
+    if ui.button("Recoller (refaire les traits)").on_hover_text(format!("Les segments sont supprimés, les traits choisis restent. {CMD}+Z les ramène")).clicked() { app.now("Recoller les segments", |c| { segments::unsplit(c); Ok(()) }); }
     let bony = !app.case().occlusion.bony.is_empty();
     ui.horizontal(|ui| {
         if ui.add_enabled(free, Button::new(if bony { "Refaire le report sur l'os" } else { "Reporter les traits sur l'os du Le Fort" })).clicked() { app.run("Reporter les traits sur l'os", Box::new(segments::carry)); }

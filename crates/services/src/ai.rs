@@ -2,7 +2,7 @@
 //! results are written next to the CBCT, under the names the add-on and Segmentator use, so nothing is computed twice.
 use plan::json::Json;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
@@ -80,7 +80,7 @@ pub fn start(w: Work, cbct: Option<&Path>, voxels: Option<Voxels>) -> Result<Run
     let cbct = cbct.unwrap_or(&image);
     let result = if let Work::Mandible(_) = w { own.join("mandibule.nrrd") } else { beside(cbct, w.suffix()) };
     let out = result.parent().unwrap_or(Path::new("."));
-    let mut c = Command::new(python(&f).unwrap());
+    let mut c = crate::system::program(python(&f).unwrap());
     let ours = own.join("segmenter.py");
     if w == Work::Segmentation { std::fs::write(&ours, SEGMENTER).map_err(|e| e.to_string())?; }
     c.arg(match w { Work::Segmentation => ours, Work::Mandible(_) => f.join("mandible_hu.py") });

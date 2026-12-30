@@ -1,5 +1,6 @@
 //! The free workshop: every tool at hand from the start, on any object. What comes from the patient is copied at the
 //! first change, without having to think of it.
+use plan::params::CMD;
 use crate::app::{App, Section};
 use crate::decor::{Decor, Extra};
 use crate::more::{comma, plan_button};
@@ -38,7 +39,7 @@ pub fn mine(app: &mut App, id: Id, melt: bool) -> Option<Id> {
     let new = app.now(if own && melt { "Fondre les pièces unies" } else if own { "Remettre à l'endroit" } else { "Copie modifiable" }, |c| { let id = studio::ready(c, id)?; if melt { studio::melt(c, id)?; } c.guide.target = Some(id); Ok(id) })?;
     app.selected = Some(new);
     if !own { app.say(format!("{name} vient du patient ou du plan : vous travaillez sur une copie, l'original est caché et intact")); }
-    else if melt { app.say("Pièces unies et coupes fondues dans la surface (Cmd+Z pour les ravoir séparées)"); }
+    else if melt { app.say(format!("Pièces unies et coupes fondues dans la surface ({CMD}+Z pour les ravoir séparées)")); }
     else if turn { app.say("Ce fichier avait ses faces à l'envers : elles sont remises à l'endroit"); }
     Some(new)
 }
