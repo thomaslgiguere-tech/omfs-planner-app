@@ -32,6 +32,8 @@ pub enum Tool {
     /// The guide workshop. A screw: in, then out. A sleeve slides along a screw under the mouse.
     Screw(Option<DVec3>),
     Sleeve,
+    /// Points around the zone of a guide.
+    Outline,
     Fixation,
     Irrigation(Option<DVec3>),
     Trim,
@@ -44,7 +46,7 @@ pub enum Tool {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Spot { Cover(usize), Curve(usize), Spring(usize, bool), Pair(Id, usize, bool), Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool), Screw(usize, bool), Sleeve(u32), Pin(u32, bool) }
+pub enum Spot { Cover(usize), Curve(usize), Outline(usize), Spring(usize, bool), Pair(Id, usize, bool), Landmark(String), Vertical(Kind, usize), Point(Kind, usize), Stop(usize), Measure(usize, bool), Screw(usize, bool), Sleeve(u32), Pin(u32, bool) }
 
 impl Tool {
     pub fn takes_slices(&self) -> bool { matches!(self, Tool::Landmark(_)) }
@@ -66,6 +68,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
         Tool::Wire => { let id = plan::splint::current(app.case(), app.selected)?.id; app.pick_where(ray, |o| o.id == id) }
         Tool::Text(id, _) => app.pick_where(ray, |o| o.id == *id),
         Tool::Piece => app.pick_where(ray, |o| app.case().seg.as_ref().is_some_and(|s| s.index(o.id).is_some())),
+        Tool::Outline => crate::workshop::aim_bone(app, p),
         t if t.workshop() => crate::workshop::aim(app, p),
         _ => app.pick(p),
     }
@@ -79,6 +82,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
         Spot::Stop(_) => { let id = ortho::bone_for(app.case(), Kind::Lefort)?.id; app.pick_where(ray, |o| o.id == id) }
         Spot::Spring(_, upper) => { let o = &app.case().occlusion; let id = if *upper { o.upper? } else { o.lower? }; app.pick_where(ray, |x| x.id == id) }
         Spot::Pair(scan, _, teeth) => { let id = if *teeth { registration::partners(app.case(), *scan).0? } else { *scan }; app.pick_where(ray, |o| o.id == id) }
+        Spot::Outline(_) => crate::workshop::aim_bone(app, p),
         Spot::Cover(_) | Spot::Curve(_) => app.pick_where(ray, |o| crate::splints::can_aim(app, o.id)),
         Spot::Screw(..) | Spot::Sleeve(_) | Spot::Pin(..) => crate::workshop::aim_spot(app, s, p),
         _ => app.pick(p),
@@ -88,6 +92,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
 pub fn click(app: &mut App, h: Hit) {
     match app.tool.clone() {
         Tool::None | Tool::Cuts => {}
+        Tool::Outline => { app.now("Point du contour", |c| plan::outline::add(c, h.object, h.at)); }
         Tool::Piece => crate::begin::click(app, h.object, h.at),
         Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest => crate::workshop::click(app, h),
         Tool::Cover | Tool::Curve | Tool::Wire | Tool::Text(..) => crate::splints::click(app, h),
@@ -158,6 +163,7 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Piece => { let to = app.ui.more.begin.target.map_or("il disparaîtra".into(), |k| format!("il ira à « {} »", plan::seg::STRUCTURES[k].0)); format!("Cliquez le morceau mal étiqueté : {to}   ·   Échap : terminer") }
         Tool::Cover => "Points de couverture : cliquez jusqu'où la gouttière descend, sur les deux arcades   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
         Tool::Curve => "Courbe d'arcade : cliquez les cuspides d'un bout à l'autre   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
+        Tool::Outline => crate::workshop::outline_prompt(app),
         Tool::Wire => "Trous pour fil : cliquez dans le débord vers la joue   ·   Retour : enlever le dernier   ·   Échap : terminer".into(),
         Tool::Text(_, None) => "Texte : cliquez où il commence   ·   Échap : terminer".into(),
         Tool::Text(_, Some(_)) => "Texte : cliquez où il finit   ·   Retour : reprendre".into(),
@@ -186,6 +192,8 @@ pub fn spot_name(app: &App, s: &Spot) -> Option<String> {
         Spot::Spring(i, _) => occlusion::label(&c.occlusion.springs.get(*i)?.key),
         Spot::Cover(_) => "Point de couverture".into(),
         Spot::Curve(_) => "Point de la courbe".into(),
+        Spot::Outline(0) if app.tool == Tool::Outline && crate::workshop::outlined(app) => "Premier point : cliquer pour terminer le contour".into(),
+        Spot::Outline(_) => "Point du contour".into(),
         Spot::Pair(_, i, _) => format!("Paire {}", i + 1),
         Spot::Screw(..) | Spot::Sleeve(_) | Spot::Pin(..) => return crate::workshop::spot_name(c, s),
     })
@@ -197,6 +205,7 @@ pub fn move_spot(app: &mut App, s: &Spot, h: Hit) {
         let cut = |c: &mut Case, k: Kind| c.ortho.cuts.iter().position(|x| x.kind == k);
         match s {
             Spot::Cover(_) | Spot::Curve(_) => crate::splints::drag(c, &s, h),
+            Spot::Outline(i) => { let Some(q) = c.get(h.object).map(|o| o.pose.inverse().transform_point3(h.at)) else { return }; if let Some(p) = c.guide.outline.get_mut(i) { *p = q; } }
             Spot::Screw(..) | Spot::Sleeve(_) | Spot::Pin(..) => crate::workshop::drag(c, &s, h),
             Spot::Spring(i, upper) => {
                 let o = &c.occlusion;

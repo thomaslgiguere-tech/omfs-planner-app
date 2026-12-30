@@ -17,6 +17,7 @@ pub mod model;
 pub mod movement;
 pub mod occlusion;
 pub mod ortho;
+pub mod outline;
 #[allow(clippy::approx_constant)]
 pub mod params;
 pub mod parts;

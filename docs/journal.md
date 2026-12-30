@@ -134,3 +134,12 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **91.** Le panneau du guide se ferme dès qu'on utilise un autre panneau, même « Objets » ou « Vue ». Trop souvent ?
 - [ ] **92.** Dans le panneau du guide, cliquer sur le menton, le Le Fort ou un segment proximal ouvre le panneau de son mouvement, sauf si ce mouvement est verrouillé.
 - [ ] **93.** La rotation condylienne se prépare seule dès que la mandibule est séparée et que les deux points de l'axe charnière sont placés. On peut les placer depuis ce panneau.
+
+## N. Contour par points pour la zone du guide (2026-12-29)
+
+- [ ] **94.** « 1. Zone sur l'os » offre deux façons : « Dessin » (comme avant, choix par défaut) et « Contour par points ». Laquelle par défaut ?
+- [ ] **95.** Même allure que la courbe d'arcade : billes bleues, courbe olive. L'intérieur se colore en vert dès que le contour entoure une zone.
+- [ ] **96.** Le premier point choisit l'os ; les autres restent dessus. Un clic sur la courbe ajoute un point entre deux ; glisser un point le corrige ; Retour annule le dernier geste.
+- [ ] **97.** Terminer : cliquer le premier point, ou Entrée. Le contour est toujours fermé, même sans ce clic.
+- [ ] **98.** Le guide s'arrête exactement sur la courbe, côté os. Son bord extérieur est adouci sur 3 mm pour ne pas suivre chaque bosse de l'os ; l'intrados n'est pas touché. Le « Dessin » garde le bord de Blender.
+- [ ] **99.** Le contour se cache une fois le guide créé. « Tracer le contour » le ramène ; le guide pâlit pendant ce temps. Déplacer un point ne refait pas un guide déjà créé : il faut cliquer de nouveau « Créer le guide ».

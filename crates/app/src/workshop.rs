@@ -1,15 +1,17 @@
 //! The guide workshop: zones painted on the bone, shells, cuts, screws and sleeves, holes, pins, struts, brushes.
 use crate::app::{App, Paint, Section};
-use crate::decor::Decor;
+use crate::decor::{Decor, Extra};
 use crate::more::comma;
 use crate::tools::{Hit, Spot, Tool};
+use crate::view::Drag;
 use crate::widgets::*;
 use eframe::egui::{Button, CollapsingHeader, RichText, Ui as Panel};
-use kernel::glam::{DVec3, Vec2, Vec3};
+use kernel::glam::{Affine3A, DVec3, Vec2, Vec3};
 use kernel::sculpt::Brush;
 use kernel::{Mesh, shapes};
 use plan::case::{Case, Id, Object, Role, Zones};
 use plan::guide::{self, Change, Patch, What};
+use plan::outline::{self, Limit};
 use plan::splint::fr;
 use plan::{movement, occlusion, params, parts, pins};
 use rayon::prelude::*;
@@ -28,7 +30,15 @@ pub struct Ui {
     on_screw: Option<(Id, f64)>,
     /// Where the pin being placed stands now.
     foot: DVec3,
+    /// Where the mouse took a placed point.
+    pub pressed: Vec2,
+    /// The outline drawn on the bone, for its points, and its length.
+    line: Option<(On, Arc<Mesh>, f64)>,
+    /// The surface inside it and its area (mm²), or why there is none.
+    within: Option<(On, Result<(Arc<Mesh>, f64), String>)>,
 }
+/// A surface and the points on it.
+type On = (u64, Vec<DVec3>);
 
 const GHOST: [f32; 4] = [0.35, 0.7, 1.0, 0.55];
 const GOLD: [f32; 4] = params::SCREW_COLOUR;
@@ -40,7 +50,70 @@ fn target(app: &App) -> Option<Id> { guide::target(app.case(), app.selected) }
 
 // --- In the view
 
+/// The bone circled by points, when that is how the zone is chosen.
+fn circled(app: &App) -> Option<&Object> { let c = app.case(); c.get(guide::source(c)?).filter(|_| app.active == Section::Guide && c.guide.limit == Limit::Points) }
+/// The outline helps until the guide is there; its tool brings it back.
+fn outline_shown(app: &App) -> bool { app.tool == Tool::Outline || matches!(app.drag, Some(Drag::Spot(Spot::Outline(_)))) || !app.case().objects.iter().any(|o| o.role == Role::Guide && o.visible) }
+pub fn outlined(app: &App) -> bool { circled(app).is_some_and(|o| outline::ready(app.case(), o.id)) }
+/// The first point chooses the bone; the others stay on it.
+pub fn aim_bone(app: &App, p: Vec2) -> Option<Hit> {
+    let c = app.case();
+    let on = guide::source(c).filter(|id| !outline::points(c, *id).is_empty());
+    app.pick_where(app.cam.ray(p, app.view_size()), |o| match on { Some(id) => o.id == id, None => matches!(o.role, Role::Bone | Role::Segment | Role::Teeth | Role::Scan) })
+}
+
+pub fn before_frame(app: &mut App) {
+    let Some(o) = circled(app).filter(|_| outline_shown(app)) else { return };
+    let (c, m) = (app.case(), o.mesh.clone());
+    let placed: On = (m.uid, outline::points(c, o.id).to_vec());
+    // The point under the mouse counts already.
+    let next = || {
+        let r = app.panes[3].rect.filter(|r| app.tool == Tool::Outline && app.drag.is_none() && r.contains(app.pointer.to_array().into()))?;
+        let p = app.pointer - Vec2::new(r.min.x, r.min.y);
+        if app.spot_at(p).is_some() { return None; }
+        Some(outline::with(c, o.id, aim_bone(app, p)?.at))
+    };
+    let on = (m.uid, next().unwrap_or_else(|| placed.1.clone()));
+    let u = &app.ui.more.shop;
+    let line = (on.1.len() > 1 && u.line.as_ref().is_none_or(|l| l.0 != on)).then(|| {
+        let l = outline::curve(&m, &on.1);
+        let long = l.windows(2).map(|w| w[0].distance(w[1])).sum();
+        (on.clone(), Arc::new(shapes::tube(&l, |_| params::SPLINT_TUBE_RADIUS, 8)), long)
+    });
+    // The surface, once the mouse has let go.
+    let within = (placed.1.len() > 2 && app.drag.is_none() && u.within.as_ref().is_none_or(|l| l.0 != placed)).then(|| {
+        let s = outline::inside(&m, &placed.1).map(|s| {
+            // A hair off the bone, so that the two do not fight.
+            let n = s.normals();
+            (Arc::new(Mesh::new(s.verts.iter().zip(n.iter()).map(|(v, n)| *v + *n * 0.05).collect(), s.tris.clone())), s.area())
+        });
+        (placed.clone(), s)
+    });
+    if on.1.len() < 2 { app.ui.more.shop.line = None; }
+    if placed.1.len() < 3 { app.ui.more.shop.within = None; }
+    if let Some(l) = line { app.ui.more.shop.line = Some(l); app.redraw(); }
+    if let Some(w) = within { app.ui.more.shop.within = Some(w); app.redraw(); }
+}
+
+fn draw_outline(app: &App, d: &mut Decor) {
+    let Some(o) = circled(app).filter(|_| outline_shown(app)) else { return };
+    let (c, u) = (app.case(), &app.ui.more.shop);
+    if app.tool == Tool::Outline { for g in c.of_role(Role::Guide) { d.faded.insert(g.id, 0.35); } }
+    let pose = Affine3A::from_mat4(o.pose.as_affine3().into());
+    let mut show = |mesh: &Arc<Mesh>, color| d.meshes.push(Extra { mesh: mesh.clone(), pose, color, flat: false });
+    if let Some((_, m, _)) = &u.line { show(m, params::SPLINT_TUBE_COLOUR); }
+    if let Some((on, Ok((m, _)))) = &u.within && on.1 == outline::points(c, o.id) { let k = Paint::Guide.color(); show(m, [k[0], k[1], k[2], 0.55]); }
+    for (i, p) in outline::points(c, o.id).iter().enumerate() { d.spot(Spot::Outline(i), o.pose.transform_point3(*p), params::SPLINT_BALL_RADIUS as f32, params::SPLINT_BALL_COLOUR, String::new(), true); }
+}
+
+pub fn outline_prompt(app: &App) -> String {
+    let n = circled(app).map_or(0, |o| outline::points(app.case(), o.id).len());
+    if n < 3 { "Contour : cliquez des points sur l'os, tout autour de la zone d'appui   ·   Retour : enlever le dernier   ·   Échap : arrêter".into() }
+    else { "Contour : cliquez un autre point, ou la courbe pour en ajouter un entre deux ; glissez un point pour le corriger\nCliquez le premier point ou Entrée : terminer   ·   Retour : annuler le dernier geste".into() }
+}
+
 pub fn decor(app: &App, d: &mut Decor) {
+    draw_outline(app, d);
     let (c, u) = (app.case(), &app.ui.more.shop);
     if let Tool::Screw(Some(a)) = app.tool { d.ball(a, 0.8, GOLD); }
     if let Tool::Irrigation(Some(a)) = app.tool { d.ball(a, 0.6, GHOST); }
@@ -360,16 +433,42 @@ fn picking(app: &mut App, ui: &mut Panel, id: Id, what: Option<Paint>, tip: &str
     });
 }
 
+/// The zone circled by points joined by a curve.
+fn circling(app: &mut App, ui: &mut Panel, id: Id) {
+    help(ui, "Des points tout autour de la zone, reliés par une courbe qui suit l'os. Le guide s'arrête sur la courbe.");
+    if ui.add(Button::new("Tracer le contour").selected(app.tool == Tool::Outline)).on_hover_text("Les points restent déplaçables à la souris").clicked() {
+        take(app, Tool::Outline);
+        if app.tool == Tool::Outline && !app.case().get(id).is_some_and(|o| o.visible) { app.now("Montrer", |c| { c.get_mut(id).ok_or("objet introuvable")?.visible = true; Ok(()) }); }
+    }
+    let n = outline::points(app.case(), id).len();
+    if n == 0 { return; }
+    ui.horizontal(|ui| {
+        sign(ui, if n > 2 { Some(true) } else { None });
+        let long = app.ui.more.shop.line.as_ref().filter(|l| l.0.1 == outline::points(app.case(), id)).map_or(String::new(), |l| format!(", {:.0} mm", l.2));
+        ui.label(format!("{n} point{}{long}", if n > 1 { "s" } else { "" }));
+        if cross(ui).on_hover_text("Effacer le contour").clicked() { app.now("Effacer le contour", |c| { c.guide.outline.clear(); Ok(()) }); }
+    });
+    if n < 3 { return help(ui, "Il faut au moins 3 points."); }
+    let within = app.ui.more.shop.within.as_ref().filter(|w| w.0.1 == outline::points(app.case(), id)).map(|w| w.1.as_ref().map(|s| s.1).map_err(|e| e.clone()));
+    match within { Some(Ok(a)) => help(ui, comma(format!("Zone entourée : {:.1} cm²", a / 100.0))), Some(Err(_)) if app.tool == Tool::Outline => help(ui, "Continuez autour de la zone."),
+        Some(Err(e)) => bad(ui, e), None => {} }
+}
+
 fn zone(app: &mut App, ui: &mut Panel) {
     let found = guide::source(app.case());
     app.object_of(ui, "Os", found, |o| matches!(o.role, Role::Bone | Role::Segment | Role::Teeth | Role::Scan), |c| c.guide.source, |c, v| c.guide.source = v);
     let Some(id) = found else { return help(ui, "Importez d'abord un os.") };
-    picking(app, ui, id, Some(Paint::Guide), "Glissez sur l'os. Ctrl : enlever. F : taille du pinceau");
+    let was = app.case().guide.limit;
+    ui.label("Délimiter la zone");
+    app.choice(ui, "Délimiter la zone", &[(Limit::Brush, "Dessin"), (Limit::Points, "Contour par points")], |c| c.guide.limit, |c, v| c.guide.limit = v);
+    let points = app.case().guide.limit == Limit::Points;
+    if was != app.case().guide.limit { app.stop_brush(); app.tool = Tool::None; }
+    if points { circling(app, ui, id); } else { picking(app, ui, id, Some(Paint::Guide), "Glissez sur l'os. Ctrl : enlever. F : taille du pinceau"); }
     app.number(ui, "Jeu avec l'os", fine(0.0, 2.0), |c| c.guide.gap, |c, v| c.guide.gap = v);
     app.number(ui, "Épaisseur", mm(0.5, 10.0), |c| c.guide.thickness, |c, v| c.guide.thickness = v);
-    let ready = !guide::zone(app.case(), id).0.is_empty() || app.painting(id, Paint::Guide);
-    if ready { let a = guide::area(&app.case().get(id).unwrap().mesh, &guide::zone(app.case(), id)); if a > 0.0 && !app.painting(id, Paint::Guide) { help(ui, comma(format!("Zone peinte : {:.1} cm²", a / 100.0))); } }
-    if ui.add_enabled_ui(ready && app.job.is_none(), |ui| big(ui, "Créer le guide")).inner.on_hover_text("La zone devient une coque posée sur l'os. L'os n'est pas touché").clicked() { app.stop_brush(); app.run("Créer le guide", Box::new(guide::extract)); }
+    let ready = if points { outline::ready(app.case(), id) } else { !guide::zone(app.case(), id).0.is_empty() || app.painting(id, Paint::Guide) };
+    if ready && !points { let a = guide::area(&app.case().get(id).unwrap().mesh, &guide::zone(app.case(), id)); if a > 0.0 && !app.painting(id, Paint::Guide) { help(ui, comma(format!("Zone peinte : {:.1} cm²", a / 100.0))); } }
+    if ui.add_enabled_ui(ready && app.job.is_none(), |ui| big(ui, "Créer le guide")).inner.on_hover_text("La zone devient une coque posée sur l'os. L'os n'est pas touché").clicked() { app.stop_brush(); app.tool = Tool::None; app.run("Créer le guide", Box::new(guide::extract)); }
 }
 
 fn shell(app: &mut App, ui: &mut Panel, id: Id) {

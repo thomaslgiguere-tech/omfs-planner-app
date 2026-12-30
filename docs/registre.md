@@ -84,6 +84,7 @@ Les points à confirmer sont dans `journal.md`.
 | Élément | Sort | Étape | Source | Statut |
 |---|---|---|---|---|
 | Peindre une zone, en faire une coque | Simplifié | 4 | `guide_workshop.py` ; essai `parite_guide` | à essayer ; mêmes chiffres que Blender |
+| Encercler la zone par des points reliés | Remplacé | 4 | Demande du chirurgien ; même courbe que l'arcade (`outline.rs`) | à essayer |
 | Bord de coupe du guide, lissage de l'extérieur seulement | Identique | 4 | `guide_workshop.py` | à essayer |
 | Sculpture : Smooth, Flatten, Clay Strips, Inflate, Grab, masque | Identique | 1, 4 | Ces pinceaux seulement | à essayer |
 | Zone du pinceau visible sur la surface ; choix Sphère (Blender) ou Surface (Meshmixer, ne traverse pas une paroi mince) | Remplacé | 1, 4 | Demande du chirurgien (2026-12-28) ; essai `vue_3d` | fait |

@@ -245,7 +245,33 @@ pub fn facet(m: &Mesh, from: u32, angle: f32) -> Vec<u32> {
 
 /// A thick shell on an open surface: its inside face `gap` away along the normals, its outside face `gap + thickness`
 /// away along evened normals, then smoothed; the inside face is never smoothed. The first half of the vertices is inside.
-pub fn shell(sheet: &Mesh, gap: f32, thickness: f32, smoothing: usize) -> Mesh {
+pub fn shell(sheet: &Mesh, gap: f32, thickness: f32, smoothing: usize) -> Mesh { shell_edged(sheet, gap, thickness, smoothing, 0.0) }
+
+/// Values along a closed rim, each the mean of those around it (bell of half-width `wide` mm).
+fn along_rim(at: &[Vec3], values: &[Vec3], wide: f32) -> Vec<Vec3> {
+    let n = at.len();
+    let step: Vec<f32> = (0..n).map(|i| at[i].distance(at[(i + 1) % n])).collect();
+    (0..n).into_par_iter().map(|i| {
+        // Each place counts for the length of rim it stands for: crowded vertices weigh no more.
+        let part = |k: usize| (step[k] + step[(k + n - 1) % n]) / 2.0;
+        let (mut sum, mut w) = (values[i] * part(i), part(i));
+        for forward in [true, false] {
+            let (mut k, mut d) = (i, 0.0);
+            for _ in 0..n / 2 {
+                if forward { d += step[k]; k = (k + 1) % n; } else { k = (k + n - 1) % n; d += step[k]; }
+                if d > 2.5 * wide { break; }
+                let g = (-(d / wide).powi(2) / 2.0).exp() * part(k);
+                sum += values[k] * g;
+                w += g;
+            }
+        }
+        if w > 0.0 { sum / w } else { values[i] }
+    }).collect()
+}
+
+/// The same, its outer edge as even as the inner one when `edge` > 0: the relief of the bone there is levelled over
+/// that many mm. The inside face stays as it is.
+pub fn shell_edged(sheet: &Mesh, gap: f32, thickness: f32, smoothing: usize, edge: f32) -> Mesh {
     let n = sheet.verts.len();
     let around = neighbours(n, &sheet.tris);
     let normals = sheet.normals();
@@ -253,8 +279,26 @@ pub fn shell(sheet: &Mesh, gap: f32, thickness: f32, smoothing: usize) -> Mesh {
     for _ in 0..smoothing {
         even = (0..n).into_par_iter().map(|i| { let l = around.of(i as u32); (even[i] + l.iter().map(|k| even[*k as usize]).sum::<Vec3>() / l.len().max(1) as f32).normalize_or(even[i]) }).collect();
     }
-    let outside = Mesh::new((0..n).map(|i| sheet.verts[i] + normals[i] * gap + even[i] * thickness).collect(), sheet.tris.clone());
-    let outside = smooth(&outside, 0.5, smoothing, |_| 1.0);
+    let rims = if edge > 0.0 { rims(&sheet.tris) } else { vec![] };
+    let mut on_rim = vec![false; n];
+    let mut out: Vec<(Vec3, Vec3)> = vec![];
+    for r in &rims {
+        let at: Vec<Vec3> = r.iter().map(|i| sheet.verts[*i as usize]).collect();
+        let way = along_rim(&at, &r.iter().map(|i| even[*i as usize]).collect::<Vec<_>>(), edge);
+        for (i, w) in r.iter().zip(way) { on_rim[*i as usize] = true; even[*i as usize] = w.normalize_or(even[*i as usize]); out.push((sheet.verts[*i as usize], even[*i as usize])); }
+    }
+    // The way out of the surface near the rim goes over to that of the rim.
+    if !out.is_empty() {
+        let wide = edge * 2.0;
+        even = (0..n).into_par_iter().map(|i| {
+            let Some((d, w)) = out.iter().map(|(p, w)| (p.distance(sheet.verts[i]), *w)).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|x| x.0 < wide) else { return even[i] };
+            let t = d / wide;
+            w.lerp(even[i], t * t * (3.0 - 2.0 * t)).normalize_or(even[i])
+        }).collect();
+    }
+    let mut outside: Vec<Vec3> = (0..n).map(|i| sheet.verts[i] + normals[i] * gap + even[i] * thickness).collect();
+    for r in &rims { let at: Vec<Vec3> = r.iter().map(|i| outside[*i as usize]).collect(); for (i, p) in r.iter().zip(along_rim(&at, &at, edge / 3.0)) { outside[*i as usize] = p; } }
+    let outside = smooth(&Mesh::new(outside, sheet.tris.clone()), 0.5, smoothing, |i| if on_rim[i as usize] { 0.0 } else { 1.0 });
     let verts: Vec<Vec3> = (0..n).map(|i| sheet.verts[i] + normals[i] * gap).chain(outside.verts.iter().copied()).collect();
     let up = n as u32;
     let mut tris: Vec<Tri> = sheet.tris.iter().map(|t| [t[0], t[2], t[1]]).collect();

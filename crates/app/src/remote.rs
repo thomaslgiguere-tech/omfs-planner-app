@@ -142,6 +142,7 @@ impl App {
             Some("area") => { let id = self.selected.ok_or("choisissez la pièce (select)")?; if !self.painting(id, crate::app::Paint::Area) { self.paint(id, crate::app::Paint::Area); } }
             Some(b @ ("smooth" | "inflate" | "mask" | "flatten" | "clay" | "grab")) => { use kernel::sculpt::Brush::*; let b = match b { "smooth" => Smooth, "inflate" => Inflate, "mask" => Mask, "flatten" => Flatten, "clay" => Clay, _ => Grab }; if self.brush != Some(b) { self.take_brush(b); } }
             Some("screw") => { self.stop_brush(); self.tool = Tool::Screw(None); }
+            Some("outline") => { self.stop_brush(); self.tool = Tool::Outline; }
             Some("sleeve") => { self.stop_brush(); self.tool = Tool::Sleeve; }
             Some("fixation") => { self.stop_brush(); self.tool = Tool::Fixation; }
             Some("irrigation") => { self.stop_brush(); self.tool = Tool::Irrigation(None); }

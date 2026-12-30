@@ -533,7 +533,7 @@ impl App {
     fn bare(&self, p: Pos2) -> bool { self.ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background) }
 
     /// The placed point under the mouse, of those the open panel lets move.
-    fn spot_at(&self, p: Vec2) -> Option<Spot> {
+    pub fn spot_at(&self, p: Vec2) -> Option<Spot> {
         let size = self.view_size();
         self.decor.spots.iter().filter(|s| s.moves).filter_map(|s| {
             let d = self.cam.project(s.at.as_vec3(), size)?.distance(p);
@@ -613,7 +613,7 @@ impl App {
                         Some(Drag::Handle)
                     }
                     None => match self.spot_at(p) {
-                        Some(s) if self.job.is_none() => Some(Drag::Spot(s)),
+                        Some(s) if self.job.is_none() => { self.ui.more.shop.pressed = p; Some(Drag::Spot(s)) }
                         None if self.held_bone(p).is_some() => { self.start_grab(Kind::Swing(self.held_bone(p).unwrap()), false, p); Some(Drag::Handle) }
                         _ => Some(Drag::Press { from: p, shift: m.shift }),
                     },
@@ -654,7 +654,13 @@ impl App {
                 }
                 Some(Drag::Lasso(l)) => crate::workshop::lasso(self, &l, !self.mods.ctrl),
                 Some(Drag::Line(from)) => { let to = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min)); crate::workshop::cut_along(self, from, to); }
-                Some(Drag::Spot(_) | Drag::SliceMark(..)) => { self.editor.release(); self.redraw(); }
+                Some(d @ (Drag::Spot(_) | Drag::SliceMark(..))) => {
+                    self.editor.release();
+                    let p = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min));
+                    // Its first point clicked, the outline is done.
+                    if matches!(d, Drag::Spot(Spot::Outline(0))) && self.tool == Tool::Outline && p.distance(self.ui.more.shop.pressed) < CLICK_MOVE && crate::workshop::outlined(self) { tools::finish(self); }
+                    self.redraw();
+                }
                 Some(Drag::Press { from, shift }) => {
                     if self.brush == Some(Brush::Mask) && self.ui.more.shop.pick == Pick::Facet {
                         let ray = self.cam.ray(from, self.view_size());

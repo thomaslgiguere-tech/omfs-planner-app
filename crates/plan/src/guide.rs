@@ -2,6 +2,7 @@
 //! Everything added is remembered as what was asked for (this screw, this diameter), and the steps of the parts are
 //! derived from it by `sync`: move a screw or the osteotomy, and the guide follows.
 use crate::case::{Case, Id, Object, Role, Shape, Zones};
+use crate::outline::Limit;
 use crate::params::*;
 use crate::parts::{self, Kind, Step};
 use crate::pins;
@@ -20,7 +21,9 @@ const CRUMB: f64 = 5.0; // mm²: a stray touch of the brush is not a guide
 choices! { pub enum Use { Fixation = "Trou de fixation", Irrigation = "Trou d'irrigation" } }
 record! {
     /// A guide as extracted: the surface painted on the bone, and how it was thickened.
-    pub struct Shell { pub part: Id = 0, pub sheet: Shape = Shape::default(), pub gap: f64 = GUIDE_CLEARANCE, pub thickness: f64 = GUIDE_THICKNESS, pub smooth: usize = GUIDE_SMOOTH, pub sculpted: bool = false }
+    pub struct Shell { pub part: Id = 0, pub sheet: Shape = Shape::default(), pub gap: f64 = GUIDE_CLEARANCE, pub thickness: f64 = GUIDE_THICKNESS, pub smooth: usize = GUIDE_SMOOTH, pub sculpted: bool = false,
+        /// Its outer edge levelled along the outline (mm; 0: a painted zone, as in Blender).
+        pub edge: f64 = 0.0 }
 }
 record! {
     /// The bone a guide was taken from, around it (the part's coordinates), and the same grown by the clearance: nothing joined to the guide enters it.
@@ -54,6 +57,10 @@ record! {
         pub source: Option<Id> = None,
         pub zone: Zones = Zones::default(),
         pub zone_on: Option<Id> = None,
+        /// Or circled by points (in the bone's coordinates), and which of the two makes the guide.
+        pub limit: Limit = Limit::Brush,
+        pub outline: Vec<DVec3> = vec![],
+        pub outline_on: Option<Id> = None,
         /// The part of a printed piece to erase, refine, smooth or separate (on the piece before its steps).
         pub area: Zones = Zones::default(),
         pub area_on: Option<Id> = None,
@@ -104,7 +111,7 @@ pub fn forget(case: &mut Case, id: Id) {
     g.bars.retain(|x| x.part != id);
     g.sites.retain(|x| x.part != id);
     for s in &mut g.sites { if s.cap == Some(id) { (s.cap, s.male, s.arm) = (None, false, None); } if s.rest.is_some_and(|r| r.0 == id) { s.rest = None; } }
-    for o in [&mut g.source, &mut g.target, &mut g.zone_on, &mut g.area_on, &mut g.pins.cap] { if *o == Some(id) { *o = None; } }
+    for o in [&mut g.source, &mut g.target, &mut g.zone_on, &mut g.outline_on, &mut g.area_on, &mut g.pins.cap] { if *o == Some(id) { *o = None; } }
 }
 
 // --- The object being modified
@@ -156,12 +163,10 @@ pub fn changed(m: &Mesh, z: &Zones, how: Change) -> Zones {
 }
 pub fn area(m: &Mesh, z: &Zones) -> f64 { if z.0.len() != m.verts.len() { return 0.0; } (0..m.tris.len() as u32).into_par_iter().filter(|t| m.tris[*t as usize].iter().filter(|i| z.0[**i as usize] > LEVEL).count() > 1).map(|t| m.cross(t).length() as f64 / 2.0).sum() }
 
-/// The painted zone as a new guide, thickened outwards. The bone is not touched.
-pub fn extract(case: &mut Case, p: &Progress) -> Result<String, String> {
-    let id = source(case).ok_or("Choisissez l'os sur lequel peindre")?;
+/// The surface of the painted zone.
+fn painted(case: &Case, id: Id) -> Result<Mesh, String> {
     let (o, z) = (case.get(id).unwrap(), zone(case, id));
     if z.0.len() != o.mesh.verts.len() { return Err("Peignez d'abord la zone du guide sur l'os".into()); }
-    p.say("Extraction de la zone");
     // One row in, as Blender's extraction does: the guide stops just inside what was painted, never past it.
     let z = changed(&o.mesh, &z, Change::Shrink);
     if z.0.is_empty() { return Err("Zone trop petite : peignez une surface plus grande".into()); }
@@ -170,18 +175,26 @@ pub fn extract(case: &mut Case, p: &Progress) -> Result<String, String> {
     let (m, from) = o.mesh.part(|t| o.mesh.tris[t as usize].iter().any(|i| near[*i as usize] > 0.0));
     let mut v: Vec<f32> = from.iter().map(|i| z.0[*i as usize]).collect();
     topology::smooth_values(&topology::neighbours(m.verts.len(), &m.tris), &mut v, 3);
-    let whole = topology::above(&m, &v, LEVEL);
+    Ok(topology::above(&m, &v, LEVEL))
+}
+
+/// The zone, painted or circled, as a new guide, thickened outwards. The bone is not touched.
+pub fn extract(case: &mut Case, p: &Progress) -> Result<String, String> {
+    let id = source(case).ok_or("Choisissez l'os qui porte le guide")?;
+    p.say("Extraction de la zone");
+    let whole = if case.guide.limit == Limit::Points { crate::outline::inside(&case.get(id).unwrap().mesh, crate::outline::points(case, id))? } else { painted(case, id)? };
+    let o = case.get(id).unwrap();
     let l: Vec<Mesh> = topology::pieces(&whole).into_iter().filter(|m| m.area() > CRUMB).collect();
-    if l.is_empty() { return Err("Zone trop petite : peignez une surface plus grande".into()); }
+    if l.is_empty() { return Err("Zone trop petite : prenez une surface plus grande".into()); }
     p.check()?;
     let n = l.len();
     let sheet = clean_rim(Mesh::joined(&l));
     let pose = o.pose;
     let g = &case.guide;
-    let shell = Shell { part: 0, sheet: sheet.into(), gap: g.gap, thickness: g.thickness, smooth: g.smooth, sculpted: false };
+    let shell = Shell { part: 0, sheet: sheet.into(), gap: g.gap, thickness: g.thickness, smooth: g.smooth, sculpted: false, edge: if g.limit == Limit::Points { GUIDE_EDGE } else { 0.0 } };
     p.say("Épaisseur");
     let mesh = thick(&shell);
-    if !kernel::repair::is_closed(&mesh.tris) { return Err("la coque n'est pas fermée : lissez le bord de la zone et recommencez".into()); }
+    if !kernel::repair::is_closed(&mesh.tris) { return Err("la coque n'est pas fermée : changez un peu le bord de la zone et recommencez".into()); }
     let o = case.add("Guide", Role::Guide, mesh);
     (o.pose, o.of) = (pose, Some(id));
     let new = o.id;
@@ -204,7 +217,7 @@ fn clean_rim(mut m: Mesh) -> Mesh {
     m
 }
 
-fn thick(s: &Shell) -> Mesh { topology::shell(&s.sheet, s.gap as f32, s.thickness as f32, s.smooth) }
+fn thick(s: &Shell) -> Mesh { topology::shell_edged(&s.sheet, s.gap as f32, s.thickness as f32, s.smooth, s.edge as f32) }
 
 pub fn shell(case: &Case, id: Id) -> Option<&Shell> { case.guide.shells.iter().find(|s| s.part == id) }
 

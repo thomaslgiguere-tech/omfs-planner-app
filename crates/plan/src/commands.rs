@@ -145,6 +145,7 @@ pub static ALL: &[Command] = commands! {
         Ok(String::new())
     };
     "guide_zone_change" "Modifier la zone du guide" "how (Grow, Shrink, Smooth, Invert, Clear)" |c, _, a| { let id = guide::source(c).ok_or("Choisissez l'os")?; let z = guide::changed(&c.get(id).unwrap().mesh, &guide::zone(c, id), a.get("how")?); guide::set_zone(c, id, z); Ok(String::new()) };
+    "guide_outline" "Point du contour du guide" "object (os), at [x,y,z] (près de la courbe : inséré là), clear (effacer d'abord)" |c, _, a| { let id = a.object(c, "object")?; if a.flag("clear") { c.guide.outline.clear(); } crate::outline::add(c, id, a.point("at")?)?; Ok(String::new()) };
     "guide_extract" "Extraire le guide" "" |c, p, _| guide::extract(c, p);
     "guide_shell" "Jeu et épaisseur du guide" "object, gap mm, thickness mm, smooth (passes)" |c, _, a| { let id = a.object(c, "object")?; let (g, t, n) = (a.num("gap").ok(), a.num("thickness").ok(), a.num("smooth").ok()); guide::reshape(c, id, |s| { if let Some(g) = g { s.gap = g; } if let Some(t) = t { s.thickness = t; } if let Some(n) = n { s.smooth = n as usize; } })?; Ok(String::new()) };
     "guide_remesh" "Refaire le maillage" "object" |c, p, a| { let id = a.object(c, "object")?; guide::remesh(c, id, p) };

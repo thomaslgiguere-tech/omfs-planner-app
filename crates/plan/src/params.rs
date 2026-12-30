@@ -40,6 +40,8 @@ pub const GUIDE_THICKNESS: f64 = 3.0;
 pub const GUIDE_SMOOTH: usize = 10;
 /// Strength of the one pass that smooths all that is not protected.
 pub const POLISH_STRENGTH: f32 = 0.5;
+/// The outer edge of a guide circled by points is levelled over this length (mm).
+pub const GUIDE_EDGE: f64 = 3.0;
 /// mm gap between bone and guide (fit)
 pub const GUIDE_CLEARANCE: f64 = 0.1;
 /// deg, "linked flat faces": stops at the rim of the guide
