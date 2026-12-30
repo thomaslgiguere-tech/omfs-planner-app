@@ -55,7 +55,7 @@ pub fn with(case: &Case, id: Id, at: DVec3) -> Vec<DVec3> {
 }
 
 /// Direction out of the bone around a place of its surface.
-fn out(m: &Mesh, p: Vec3) -> Vec3 {
+pub(crate) fn out(m: &Mesh, p: Vec3) -> Vec3 {
     let n = m.nearest(p);
     let f = m.face_normal(n.tri);
     let r = Vec3::splat(2.0);
@@ -63,12 +63,15 @@ fn out(m: &Mesh, p: Vec3) -> Vec3 {
 }
 
 /// The curve on the bone: each place with its direction outwards, and after which point it is. Closed from three points on.
-fn laid(m: &Mesh, p: &[DVec3]) -> (Vec<(Vec3, Vec3)>, Vec<usize>) {
+fn laid(m: &Mesh, p: &[DVec3]) -> (Vec<(Vec3, Vec3)>, Vec<usize>) { let (l, after, _) = trace(m, p, p.len() > 2, false); (l, after) }
+/// The same, closed or not. `bridge`: where the surface is missing or drops away, the curve goes on in the air; the
+/// last list tells where it lies on it.
+pub(crate) fn trace(m: &Mesh, p: &[DVec3], closed: bool, bridge: bool) -> (Vec<(Vec3, Vec3)>, Vec<usize>, Vec<bool>) {
     let n = p.len();
-    if n < 2 { return (p.iter().map(|q| (q.as_vec3(), out(m, q.as_vec3()))).collect(), vec![0; n]); }
+    if n < 2 { return (p.iter().map(|q| (q.as_vec3(), out(m, q.as_vec3()))).collect(), vec![0; n], vec![true; n]); }
     m.bvh();
     let normals: Vec<Vec3> = p.iter().map(|q| out(m, q.as_vec3())).collect();
-    let closed = n > 2;
+    let closed = closed && n > 2;
     // The same curve as the arch's; going round, its first and last points are ordinary ones.
     let l: Vec<DVec3> = if closed { [n - 1].into_iter().chain(0..n).chain([0, 1]).map(|k| p[k]).collect() } else { p.to_vec() };
     const FINE: usize = 32;
@@ -86,20 +89,23 @@ fn laid(m: &Mesh, p: &[DVec3]) -> (Vec<(Vec3, Vec3)>, Vec<usize>) {
         }
     }
     if !closed { at.push((p[n - 1].as_vec3(), normals[n - 1], n - 2)); }
-    let on: Vec<(Vec3, Vec3)> = at.par_iter().map(|(q, u, k)| {
+    let on: Vec<((Vec3, Vec3), bool)> = at.par_iter().map(|(q, u, k)| {
         // From outside, the first wall met is the outer one: neither the other side of the bone nor a canal inside it.
         // Between two points the bone swells out of the straight line no more than this; further is another bone.
         let end = |i: usize| q.distance(p[i].as_vec3());
-        let high = (end(*k).min(end((k + 1) % n)) + 4.0).min(25.0);
+        let far = end(*k).min(end((k + 1) % n));
+        let high = (far + 4.0).min(25.0);
+        let deep = if bridge { (far * 0.35 + 4.0).min(25.0) } else { 25.0 };
         let from = *q + *u * high;
-        let first = |from: Vec3| m.crossings(from, -*u).into_iter().filter(|(t, tri)| *t > 0.0 && *t < high + 25.0 && m.face_normal(*tri).dot(*u) > 0.0).map(|h| h.0).min_by(f32::total_cmp);
+        let first = |from: Vec3| m.crossings(from, -*u).into_iter().filter(|(t, tri)| *t > 0.0 && *t < high + deep && m.face_normal(*tri).dot(*u) > 0.0).map(|h| h.0).min_by(f32::total_cmp);
         // A ray right on an edge can slip between its two triangles and meet the wall behind: three, a hair apart.
         let (a, b) = u.any_orthonormal_pair();
         let hit = [a, b, -a - b].into_iter().filter_map(|d| first(from + d * SLIP)).min_by(f32::total_cmp);
-        let place = hit.map(|t| from - *u * t).or_else(|| m.nearest_where(*q, 25.0, |t| m.face_normal(t).dot(*u) > 0.0).map(|n| n.point));
-        (place.unwrap_or(*q), *u)
+        let place = hit.map(|t| from - *u * t).or_else(|| if bridge { None } else { m.nearest_where(*q, 25.0, |t| m.face_normal(t).dot(*u) > 0.0).map(|n| n.point) });
+        ((place.unwrap_or(*q), *u), place.is_some())
     }).collect();
-    (on, at.into_iter().map(|a| a.2).collect())
+    let (on, lies) = on.into_iter().unzip();
+    (on, at.into_iter().map(|a| a.2).collect(), lies)
 }
 
 /// The curve as it is drawn, in the bone's coordinates: closed, its first place comes again at the end.

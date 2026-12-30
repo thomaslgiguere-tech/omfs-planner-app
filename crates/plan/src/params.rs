@@ -51,6 +51,12 @@ pub const JOIN_TIDY: f64 = 0.001;
 pub const FORM_CYLINDER: [f64; 2] = [5.0, 20.0];
 pub const FORM_BLOCK: [f64; 3] = [20.0, 20.0, 10.0];
 pub const FORM_BALL: f64 = 10.0;
+/// mm, strap: width, thickness, rounding of its edges, and how far it sinks into the part so that the two unite
+pub const STRAP_WIDTH: f64 = 10.0;
+pub const STRAP_THICKNESS: f64 = 3.0;
+pub const STRAP_EDGE: f64 = 1.0;
+pub const STRAP_SINK: f64 = 0.5;
+pub const STRAP_COLOR: [f32; 4] = [0.45, 0.75, 0.60, 1.0];
 /// mm, stand under a part: height, how far it goes past it, how far the part sinks into it
 pub const STAND_HEIGHT: f64 = 5.0;
 pub const STAND_MARGIN: f64 = 3.0;

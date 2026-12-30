@@ -207,6 +207,7 @@ impl Case {
         crate::occlusion::forget(self, id);
         crate::guide::forget(self, id);
         self.studio.forms.retain(|f| f.object != id);
+        self.studio.straps.retain(|s| s.object != id);
         crate::fit::forget(self, id);
         self.objects.retain(|o| o.id != id);
         self.registrations.retain(|r| r.scan != id);

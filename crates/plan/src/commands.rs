@@ -187,6 +187,17 @@ pub static ALL: &[Command] = commands! {
     "take_back" "Reprendre une pièce unie" "object, step" |c, _, a| { let id = a.object(c, "object")?; crate::studio::take_back(c, id, a.num("step")? as u32)?; Ok(String::new()) };
     "melt" "Fondre les étapes dans la pièce" "object" |c, _, a| { let id = a.object(c, "object")?; crate::studio::melt(c, id) };
     "form" "Ajouter une forme" "kind (Cylinder, Block, Ball), at, normal" |c, _, a| { crate::studio::add_form(c, a.get("kind")?, a.point("at")?, a.point("normal")?); Ok(String::new()) };
+    "strap" "Sangle" "object (la pièce : nouvelle sangle ; une sangle : la modifier), points [[x,y,z], …], closed, round, width, thickness, edge (mm)" |c, _, a| {
+        let id = a.object(c, "object")?;
+        let points = a.0.get("points").list().iter().map(DVec3::load).collect::<Result<Vec<_>, _>>()?;
+        let sizes = |s: &mut crate::strap::Strap| {
+            for (k, v) in [("width", &mut s.width), ("thickness", &mut s.thickness), ("edge", &mut s.edge)] { if let Ok(x) = a.num(k) { *v = x; } }
+            for (k, v) in [("round", &mut s.round), ("closed", &mut s.closed)] { if *a.0.get(k) != Json::Null { *v = a.flag(k); } }
+        };
+        if crate::strap::get(c, id).is_none() { sizes(&mut c.studio.strap); c.studio.strap.closed = false; return crate::strap::along(c, id, &points, a.flag("closed")).map(|i| format!("Sangle créée : objet {i}")); }
+        let inv = c.get(crate::strap::get(c, id).unwrap().on).unwrap().pose.inverse();
+        crate::strap::change(c, id, |s| { sizes(s); if !points.is_empty() { s.points = points.iter().map(|p| inv.transform_point3(*p)).collect(); } }).map(|_| String::new())
+    };
     "stand" "Socle sous une pièce" "object, down [x,y,z], side [x,y,z]" |c, _, a| { let id = a.object(c, "object")?; crate::studio::stand(c, id, a.point("down")?, a.point("side")?)?; Ok(String::new()) };
     "other_half" "Garder aussi l'autre moitié" "object, n (coupe)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::other_half(c, id, a.num("n")? as u32).map(|_| String::new()) };
     "zone_push" "Pousser la zone peinte" "object, by (mm, négatif : creuser)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::push(c, id, a.num("by")?) };

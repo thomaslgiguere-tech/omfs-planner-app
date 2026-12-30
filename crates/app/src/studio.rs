@@ -93,12 +93,19 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
     if !own { help(ui, "Il vient du patient ou du plan : une copie se fait d'elle-même au premier changement, l'original reste intact."); }
     let problem = app.case().guide.problem.clone();
     for p in problem.lines() { bad(ui, p); }
+    crate::straps::panel(app, ui);
     fold(ui, "Unir et soustraire", true, |ui| unite(app, ui, id));
     fold(ui, "Couper", false, |ui| workshop::trims(app, ui, id, true));
     fold(ui, "Pinceaux et polissage", false, |ui| workshop::brushes(app, ui, id));
     fold(ui, "Zone choisie", false, |ui| zone(app, ui, id));
     fold(ui, "Formes et socle", false, |ui| forms(app, ui, Some(id)));
-    fold(ui, "Trous et tubes", false, |ui| { workshop::holes(app, ui, id); ui.separator(); workshop::bars(app, ui, id); });
+    fold(ui, "Trous, tubes et sangle", false, |ui| {
+        workshop::holes(app, ui, id);
+        ui.separator();
+        workshop::bars(app, ui, id);
+        ui.separator();
+        if toggle(ui, matches!(app.tool, Tool::Strap(_)), "Sangle").on_hover_text("Une bande ou un tube qui suit la surface d'un point à l'autre. Un objet à part, à unir ensuite").clicked() { crate::straps::take(app); }
+    });
     fold(ui, "Texte sur la pièce", false, |ui| if own { crate::splints::writing(app, ui, id); } else { on_a_copy(app, ui, id); });
     fold(ui, "Nettoyer le maillage", false, |ui| clean(app, ui, id));
     fold(ui, "Vis, manchons et pins", false, |ui| if own { workshop::screws(app, ui); ui.separator(); workshop::drills(app, ui, id); ui.separator(); workshop::pin(app, ui, id); } else { on_a_copy(app, ui, id); });

@@ -8,6 +8,7 @@ mod recover;
 mod refresh;
 mod snapshot;
 mod splints;
+mod straps;
 mod studio;
 mod table;
 mod camera;

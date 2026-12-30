@@ -5,6 +5,7 @@ use crate::guide::{self, LEVEL};
 use crate::params::*;
 use crate::parts::{self, Kind, Part, Step};
 use crate::splint::fr;
+use crate::strap::Strap;
 use crate::{choices, record};
 use kernel::glam::{DAffine3, DMat3, DVec3};
 use kernel::solid::{self, Op, Solid};
@@ -28,6 +29,9 @@ record! {
         pub forms: Vec<Form> = vec![],
         pub push: f64 = ZONE_PUSH, pub gap: f64 = GUIDE_CLEARANCE, pub thickness: f64 = GUIDE_THICKNESS,
         pub lighten: f64 = LIGHTEN_TOLERANCE,
+        /// The straps laid on parts, and the sizes of the next one.
+        pub straps: Vec<Strap> = vec![],
+        pub strap: Strap = Strap::default(),
     }
 }
 

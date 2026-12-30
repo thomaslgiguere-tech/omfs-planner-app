@@ -655,6 +655,8 @@ impl App {
                 Some(Drag::Lasso(l)) => crate::workshop::lasso(self, &l, !self.mods.ctrl),
                 Some(Drag::Line(from)) => { let to = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min)); crate::workshop::cut_along(self, from, to); }
                 Some(d @ (Drag::Spot(_) | Drag::SliceMark(..))) => {
+                    let still = (self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min))).distance(self.ui.more.shop.pressed) < CLICK_MOVE;
+                    crate::straps::let_go(self, &d, still);
                     self.editor.release();
                     let p = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min));
                     // Its first point clicked, the outline is done.
