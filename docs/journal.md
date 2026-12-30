@@ -268,7 +268,7 @@ Tout ce qui n'est pas commenté reste comme c'est.
 
 ## Z. Version Windows (2026-12-30)
 
-Fabriquée sur le Mac (`distribution/windows.sh`), essayée dans une machine virtuelle Windows 11 ARM, sur des formes inventées seulement. Les 185 tests passent dans Windows ; un parcours de 60 commandes (génioplastie, guide, BSSO, occlusion, gouttière, modèle, atelier) donne les mêmes réponses et les mêmes mesures que sur le Mac. Essayés aussi : boîtes ouvrir et enregistrer, glisser-déposer simulé, fermeture sans enregistrer, plantage et récupération, « Actualiser ».
+Fabriquée sur le Mac (`distribution/windows.sh`), essayée dans une machine virtuelle Windows 11 ARM, sur des formes inventées seulement. Les 187 tests passent dans Windows ; un parcours de 60 commandes (génioplastie, guide, BSSO, occlusion, gouttière, modèle, atelier) donne les mêmes réponses et les mêmes mesures que sur le Mac. Essayés aussi : boîtes ouvrir et enregistrer, glisser-déposer simulé, fermeture sans enregistrer, plantage et récupération, « Actualiser ».
 
 - [ ] **189.** Un vrai PC reste à essayer : vitesse 3D, souris, vraie carte graphique. Le chemin DirectX 12 des vrais PC n'a été vu qu'avec la carte logicielle de Windows.
 - [ ] **190.** L'exécutable n'est pas signé : Windows affiche « Windows a protégé votre ordinateur » (Informations complémentaires, puis Exécuter quand même). La signature est payante.
