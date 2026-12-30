@@ -62,6 +62,7 @@ Durée : 134 s et 197 s (dont une cinquantaine à lire la clé USB). L'ancien mo
 
 ## Pour aller plus loin
 
+- Suite : `essais/dents_une_a_une` (chaque dent séparée, sans nouveau modèle ; canal mesuré).
 - Une dent à la fois, avec son numéro : TotalSegmentator a publié un modèle « teeth » (dents, pulpes, canaux). Son code est
   libre, mais ses images d'apprentissage (ToothFairy3) sont réservées à un usage non commercial. À télécharger seulement
   avec l'accord du chirurgien, et à comparer avec les mêmes mesures.

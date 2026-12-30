@@ -3,7 +3,7 @@
 use crate::case::{Case, Id, Role, Scan, Shape};
 use crate::json::{Data, Json};
 use crate::params::*;
-use crate::record;
+use crate::{record, teeth};
 use kernel::glam::{DMat3, DVec3};
 use kernel::iso::{self, Map};
 use kernel::volume::open_nrrd;
@@ -21,6 +21,7 @@ pub const STRUCTURES: [(&str, Role, [f32; 4], Option<usize>); 5] = [
 ];
 pub const MAXILLA: usize = 0;
 pub const MANDIBLE: usize = 1;
+pub const UPPER_TEETH: usize = 2;
 const GRAY: &str = "Seuil HU";
 const MADE_BY: &str = "Segmentation";
 
@@ -74,9 +75,14 @@ impl Seg {
     pub fn drawn(&self, k: usize) -> (Mesh, Vec<f64>) { self.surface(k, &self.pieces[k]) }
     pub(crate) fn surface(&self, k: usize, p: &Piece) -> (Mesh, Vec<f64>) {
         let raw = match &self.voxels {
-            Voxels::Maps { maps, dirs, origin, .. } => maps[k].surface((p.level * 2.55) as f32, *dirs, *origin),
+            Voxels::Maps { maps, dirs, origin, .. } => return Self::skin(&maps[k], *dirs, *origin, p),
             Voxels::Gray(s) => iso::surface(s.size, |i, j, k| s.data[i + s.size[0] * (j + s.size[1] * k)] as f32, p.level as f32, s.dirs.as_dmat3(), s.origin.as_dvec3()),
         };
+        Self::finished(raw, p)
+    }
+    /// A map as it is drawn with the settings of a structure.
+    pub(crate) fn skin(map: &Map, dirs: DMat3, origin: DVec3, p: &Piece) -> (Mesh, Vec<f64>) { Self::finished(map.surface((p.level * 2.55) as f32, dirs, origin), p) }
+    fn finished(raw: Mesh, p: &Piece) -> (Mesh, Vec<f64>) {
         let (m, volumes) = iso::cleaned(&raw, p.least, p.pockets);
         (if p.smooth >= 1.0 { kernel::topology::smooth(&m, VOL_SMOOTH_FACTOR as f32 / 2.0, p.smooth as usize, |_| 1.0) } else { m }, volumes)
     }
@@ -122,6 +128,7 @@ pub fn open(case: &mut Case, mut seg: Seg, p: &Progress) -> Result<String, Strin
         let o = case.put(&by, name, role, Shape::from(m));
         (o.color, o.locked) = (color, true);
         let id = o.id;
+        teeth::clear(case, id);
         let s = &mut seg.pieces[k];
         (s.object, s.volumes, s.made) = (id, volumes, Some(s.asked()));
     }
@@ -139,7 +146,10 @@ pub fn rebuild(case: &mut Case, which: &[usize]) -> Result<(), String> {
         let (m, volumes) = seg.surface(*k, &seg.pieces[*k]);
         let s = &mut seg.pieces[*k];
         (s.volumes, s.made) = (volumes, Some(s.asked()));
-        if let Some(o) = case.get_mut(s.object) { (o.mesh, o.zones) = (m.into(), Default::default()); }
+        let id = s.object;
+        if let Some(o) = case.get_mut(id) { (o.mesh, o.zones) = (m.into(), Default::default()); }
+        // Its teeth, when it was shared, follow.
+        if teeth::of(case, id).next().is_some() && teeth::split_in(case, &seg, id, &Progress::default()).is_err() { teeth::join(case, id)?; }
     }
     case.seg = Some(seg);
     Ok(())
@@ -147,8 +157,9 @@ pub fn rebuild(case: &mut Case, which: &[usize]) -> Result<(), String> {
 
 /// The piece under a click goes to another structure (None: it disappears).
 pub fn give(case: &mut Case, object: Id, at: DVec3, to: Option<usize>) -> Result<String, String> {
+    let arch = teeth::arch(case, object);
     let seg = case.seg.as_mut().ok_or("Ouvrez d'abord une segmentation")?;
-    let k = seg.index(object).ok_or("Cliquez une structure de la segmentation")?;
+    let k = seg.index(arch).ok_or("Cliquez une structure de la segmentation")?;
     if to == Some(k) { return Err(format!("Ce morceau est déjà « {} »", seg.name(k))); }
     let level = (seg.pieces[k].made.map_or(seg.pieces[k].level, |m| m[0]) * 2.55) as f32;
     let Voxels::Maps { maps, dirs, origin, .. } = &mut seg.voxels else { return Err("Un seul solide ici : rien à réattribuer".into()) };
@@ -197,8 +208,11 @@ pub fn finish(case: &mut Case) -> Result<String, String> {
     let seg = case.seg.take().ok_or("Ouvrez d'abord une segmentation")?;
     let mut kept = vec![];
     for p in &seg.pieces {
+        // An arch shared tooth by tooth is hidden, and stays.
+        let seen = teeth::seen(case, p.object);
+        if !seen { teeth::clear(case, p.object); }
         match case.get_mut(p.object) {
-            Some(o) if o.visible && !o.mesh.is_empty() => { o.color = o.role.color(); kept.push(o.name.clone()); }
+            Some(o) if seen && !o.mesh.is_empty() => { o.color = o.role.color(); kept.push(o.name.clone()); }
             Some(_) => case.remove(p.object),
             None => {}
         }

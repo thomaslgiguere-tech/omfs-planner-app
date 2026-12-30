@@ -481,6 +481,16 @@ pub const VOL_THRESHOLD: f64 = 50.0;
 pub const VOL_THRESHOLDS: [f64; 5] = [20.0, 43.0, 40.0, 40.0, VOL_THRESHOLD];
 /// smoothing passes by default for the teeth (surgeon, 2026-12-29)
 pub const VOL_SMOOTH_TEETH: usize = 10;
+/// mm: two teeth are two when the narrowest place between them is this much thinner (half thickness) than the smaller one
+pub const TOOTH_RISE: f64 = 0.5;
+/// mm: the thickness is evened out over this before looking for the teeth
+pub const TOOTH_BLUR: f64 = 0.3;
+/// mm3: smaller than this is not a tooth
+pub const TOOTH_LEAST: f64 = 20.0;
+/// a molar's volume, in times the middle one of its arch (to propose the numbers)
+pub const TOOTH_MOLAR: f64 = 1.35;
+/// mm between two neighbours: more, and a tooth may be missing
+pub const TOOTH_GAP: f64 = 2.5;
 /// mm3: smaller loose pieces are hidden (same as DentalSegmentator in 3D Slicer)
 pub const VOL_MIN_PIECE: f64 = 60.0;
 /// smoothing passes by default for a label file (staircase surface); 0 for probabilities

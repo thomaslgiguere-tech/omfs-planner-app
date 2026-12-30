@@ -236,3 +236,12 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **166.** Seuils et lissages choisis par le chirurgien gardés (40 %, 10) : mesurés, ils conviennent encore.
 - [ ] **167.** Mesuré sur deux scans seulement (`essais/segmentation_dents`). Les racines et le canal n'ont été jugés qu'à l'œil.
 - [ ] **168.** À décider : télécharger le modèle « teeth » de TotalSegmentator (une dent à la fois, avec son numéro) pour le comparer. Ses images d'apprentissage sont réservées à un usage non commercial.
+
+## W. Une dent à la fois, et le canal (2026-12-30)
+
+- [ ] **169.** « Une dent à la fois », dans « Segmentation à vérifier », sous « Dents du haut » et « Dents du bas » : chaque dent devient un objet. Un deuxième clic remet l'arcade en une pièce.
+- [ ] **170.** Les numéros sont proposés seulement quand le compte est sûr (dix dents entre les deux premières molaires, aucun espace). Ils restent à vérifier.
+- [ ] **171.** L'arcade d'origine est cachée et continue de servir au reste (recalage, coupes, marges). Les dents séparées sont de simples objets : elles ne suivent pas encore les mouvements des mâchoires. À dire si elles le devraient.
+- [ ] **172.** À faire avant « Valider » : ensuite les voxels ne sont plus en mémoire, et le bouton disparaît.
+- [ ] **173.** Le modèle « teeth » de TotalSegmentator (point 168) devient moins utile : les dents sont déjà séparées sans lui. Il reste intéressant pour la pulpe et comme deuxième avis.
+- [ ] **174.** Canal mandibulaire : continu des deux côtés. Mais sur le cas anonymisé, dans la moitié avant, l'image ne le montre presque pas : sa position vient surtout de l'IA. Rien ne le dit encore à l'écran.

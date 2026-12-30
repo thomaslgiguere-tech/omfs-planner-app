@@ -250,10 +250,10 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
     let mut doubt = vec![];
     for (k, p) in s.pieces.iter().enumerate() {
         let id: Id = p.object;
-        let Some((seen, color)) = app.case().get(id).map(|o| (o.visible, o.color)) else { continue };
+        let Some((seen, color)) = app.case().get(id).map(|o| (plan::teeth::seen(app.case(), id), o.color)) else { continue };
         boxed(ui, "", |ui| ui.push_id(k, |ui| {
             ui.horizontal(|ui| {
-                if eye(ui, seen).clicked() { app.now("Montrer ou cacher", |c| { c.get_mut(id).unwrap().visible = !seen; Ok(()) }); }
+                if eye(ui, seen).clicked() { app.now("Montrer ou cacher", move |c| { plan::teeth::show(c, id, !seen); Ok(()) }); }
                 dot(ui, color);
                 ui.strong(s.name(k));
             });
@@ -262,6 +262,17 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
             if n == 0 { help(ui, "vide"); }
             else if s.doubtful(k) { doubt.push(s.name(k)); bad(ui, comma(format!("{n} morceaux : {} cm³", p.volumes.iter().take(4).map(|v| format!("{:.1}", v / 1000.0)).collect::<Vec<_>>().join(" ; ")))); }
             else { help(ui, comma(format!("{n} morceau{} · {all:.1} cm³", if n > 1 { "x" } else { "" }))); }
+            if !s.gray() && n > 0 && seg::STRUCTURES[k].1 == plan::case::Role::Teeth {
+                let shared = plan::teeth::of(app.case(), id).count();
+                ui.horizontal(|ui| {
+                    let on = shared > 0;
+                    if ui.add_enabled_ui(app.job.is_none(), |ui| toggle(ui, on, "Une dent à la fois")).inner.on_hover_text(if on { "Revenir à l'arcade en une pièce" } else { "Chaque dent devient un objet, avec son numéro quand il est sûr. L'arcade est cachée et reste intacte" }).clicked() {
+                        if on { app.now("Arcade en une pièce", move |c| plan::teeth::join(c, id).map(|_| ())); } else { app.run("Une dent à la fois", Box::new(move |c, p| plan::teeth::split(c, id, p))); }
+                    }
+                    if on { help(ui, format!("{shared} dents")); }
+                });
+                if shared > 0 { return; }
+            }
             if !seen { return; }
             macro_rules! row { ($ui:expr, $t:expr, $n:expr, $f:ident) => { changed |= app.number($ui, $t, $n, |c| c.seg.as_ref().map_or(0.0, |s| s.pieces[k].$f), |c, v| if let Some(s) = &mut c.seg { s.pieces[k].$f = v; }) } }
             if s.gray() { row!(ui, "Seuil", unit(-1000.0, 3000.0, " HU"), level) } else if s.probabilities() { row!(ui, "Seuil", unit(5.0, 95.0, " %"), level) }

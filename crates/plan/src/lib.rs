@@ -37,6 +37,7 @@ pub mod wrap;
 pub mod studio;
 pub mod thickness;
 pub mod tissue;
+pub mod teeth;
 pub mod text;
 
 pub use case::{Case, Editor, Id, Object, Role};

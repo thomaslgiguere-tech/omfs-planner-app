@@ -136,7 +136,8 @@ Les points à confirmer sont dans `journal.md`.
 | Segmentation IA, file d'attente | Simplifié | 5 | Absorbe Segmentator (Mac seulement) | à essayer |
 | Segmentation remise à l'endroit, second passage sur les dents, contour calé sur l'image | Remplacé | 5 | Demande du chirurgien (2026-12-30) ; mesuré dans `essais/segmentation_dents` ; journal, section V | à essayer |
 | Émail oublié signalé, ancienne segmentation à refaire signalée | Remplacé | 5 | Même demande | à essayer |
-| Une dent à la fois, avec son numéro | Remplacé | après | Même demande ; journal 168 | à planifier |
+| Une dent à la fois, avec son numéro proposé, à partir de l'arcade segmentée | Remplacé | 5 | Même demande ; mesuré dans `essais/dents_une_a_une` ; journal, section W | à essayer |
+| Canal mandibulaire : montrer où il est lu dans l'image et où l'IA le devine | Remplacé | après | `essais/dents_une_a_une` ; journal 174 | à planifier |
 | Mandibule du plan (même un STL) ajustée au CBCT : la sienne reste près des dents, ailleurs le bord de l'os du CBCT ; ses coupes sont refaites | Simplifié | 5 | `mandible_fusion.py`, `mandible_hu.py` | à essayer |
 | Corrections de la segmentation, seuil HU | Identique | 5 | `volume_scene.py` | à essayer |
 | Mandibule IA + Hounsfield | Identique | 5 | `mandible_fusion.py` | à essayer |
