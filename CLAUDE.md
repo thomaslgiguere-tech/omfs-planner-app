@@ -4,7 +4,7 @@ Phase 2 d'OMFS Planner : une application autonome de planification chirurgicale 
 imprimés, en chirurgie maxillo-faciale. On double-clique, on est dans l'application. Mac d'abord, Windows ensuite.
 Ce n'est **ni un clone de Blender, ni Blender avec l'add-on**.
 
-**État (2026-12-29) : version préliminaire, à essayer par le chirurgien.** Les étapes 1 à 7 sont construites sur Mac ; ce qui
+**État (2026-12-30, 0.3.0) : version préliminaire, à essayer par le chirurgien.** Les étapes 1 à 7 sont construites sur Mac ; ce qui
 reste à vérifier est dans `docs/journal.md`. Windows est en pause. Dépôt public :
 `github.com/thomaslgiguere-tech/omfs-planner-app`, branche `main` ; tout ce qui est poussé est visible de tous.
 

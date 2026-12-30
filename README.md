@@ -27,7 +27,8 @@ Glissez un dossier de cas (CBCT en DICOM, os segmentés et empreintes en STL) da
 haut en bas : référentiel, génioplastie, Le Fort et BSSO, occlusion, splints, guide, impression. L'interface est en français.
 
 Le panneau « Mode création » sert aussi d'atelier libre pour n'importe quel STL : unir (en fermant les petites fentes), soustraire, couper,
-sculpter, polir, ajouter un socle, du texte ou des trous.
+sculpter, polir, ajouter un socle, du texte ou des trous, aligner deux objets par points, poser une sangle, faire un miroir ou une enveloppe,
+et voir en rouge ce qui est trop mince pour l'impression.
 
 La segmentation par IA est facultative et séparée : l'application utilise celle d'OMFS Planner ou de
 [Segmentator](https://thomaslgiguere-tech.github.io/Meshmixer-project/segmentator/) si elle est installée. Sans elle, l'os, la peau et les
