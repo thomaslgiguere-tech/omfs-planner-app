@@ -14,6 +14,7 @@ Les points à confirmer sont dans `journal.md`.
 | Fenêtre, menus, panneaux | Remplacé | 1-2 | `ui.py`, `ortho_ui.py`, `volume_ui.py`, `print_ui.py` ; une étape à la fois | à essayer |
 | Navigation 3D | Identique | 1 | `view.py` ; tableau dans plan.md ; dans le doute, Blender | fait (essai 1a) ; à reprendre dans l'application |
 | Vues cliniques (face, profils, sous-mentale, vertex) | Identique | 2 | `view.py` | à essayer |
+| Double-clic (ou Ctrl + Espace) sur une vue : elle prend la place des quatre ; encore : retour exact | Simplifié | 2 | Demande du chirurgien (2026-12-29) | à essayer |
 | Rôles, couleurs, cadenas, œil | Identique | 2 | `roles.py`, `locking.py` | à essayer |
 | Sélection et poignées de déplacement | Simplifié | 2 | `movement_gizmos.py` ; seules les poignées, G et R déplacent | à essayer |
 | Annuler, refaire | Identique | 2 | Aussi dans l'atelier et la sculpture | à essayer |

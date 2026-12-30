@@ -53,6 +53,18 @@ pub enum Drag {
     Line(Vec2),
 }
 
+/// One view in the place of all four.
+#[derive(Default)]
+pub struct Full {
+    pub pane: Option<usize>,
+    /// What its zoom was multiplied by, to show the same thing larger. 0: not done yet.
+    pub by: f32,
+    /// The press under way: where, whether it ends a double click, the crosshair and the chosen object before the first one.
+    down: Option<(Vec2, bool, (Vec3, Option<Id>))>,
+    last: Option<(Instant, Vec2, (Vec3, Option<Id>))>,
+}
+const DOUBLE_CLICK: u128 = 450; // ms
+
 /// What can be moved by hand now: whom, pivot, axes, and whether it may slide.
 struct Movable { id: Id, pivot: Vec3, axes: [Vec3; 3], slides: bool }
 
@@ -528,9 +540,25 @@ impl App {
         }
     }
 
+    fn four_views(&self) -> bool { self.show.slices && self.case().scan.is_some() && !self.ui.more.print.open }
+    /// This view in the place of all, or all as they were.
+    pub fn enlarge(&mut self, k: usize) {
+        if let Some(was) = self.full.pane.take() {
+            if was < 3 && self.full.by > 0.0 { self.zoom[was] /= self.full.by; }
+        } else if self.four_views() { (self.full.pane, self.full.by) = (Some(k), 0.0); }
+        self.redraw();
+    }
+
     pub fn press(&mut self, pos: Pos2, button: B, m: Modifiers) {
         let Some(k) = self.pane_at(pos) else { return };
         self.pointer = v(pos);
+        let last = self.full.last.take();
+        self.full.down = None;
+        // With a tool or a brush in hand every click is one of its own.
+        if button == B::Primary && self.tool == Tool::None && self.brush.is_none() && self.grab.is_none() && self.four_views() {
+            let first = last.filter(|l| l.0.elapsed().as_millis() < DOUBLE_CLICK && l.1.distance(v(pos)) < 6.0).map(|l| l.2);
+            self.full.down = Some((v(pos), first.is_some(), first.unwrap_or((self.cursor, self.selected))));
+        }
         self.notes.retain(|n| !n.bad);
         self.panes[3].dirty = true;
         let p = v(pos) - v(self.panes[k].rect.unwrap().min);
@@ -579,6 +607,14 @@ impl App {
     }
 
     pub fn release(&mut self, button: B) {
+        self.let_go(button);
+        if button == B::Primary && let Some((at, second, before)) = self.full.down.take() && self.pointer.distance(at) < CLICK_MOVE {
+            if !second { self.full.last = Some((Instant::now(), at, before)); }
+            // The two clicks were for the view: the crosshair and the choice are given back.
+            else if let Some(k) = self.pane_at(at.to_array().into()) { (self.cursor, self.selected) = before; self.enlarge(k); }
+        }
+    }
+    fn let_go(&mut self, button: B) {
         if button == B::Middle || self.grab.as_ref().is_none_or(|g| !g.modal) {
             match self.drag.take() {
                 Some(Drag::Handle) => self.end_grab(true),
@@ -711,6 +747,9 @@ impl App {
             return self.apply_grab(m.ctrl);
         }
         if matches!(self.drag, Some(Drag::Stroke { .. })) || self.pane_at(self.pointer.to_array().into()).is_none() && !matches!(key, Key::S | Key::O | Key::Escape) { return; }
+        if key == Key::Space && m.ctrl { if let Some(k) = self.pane_at(self.pointer.to_array().into()) { self.enlarge(k); } return; }
+        // Not on what one does not see.
+        if self.panes[3].rect.is_none() && matches!(key, Key::G | Key::R | Key::X | Key::Delete | Key::H | Key::Slash) { return; }
         let size = self.view_size();
         let p = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min));
         if self.brush.is_some() {
@@ -939,10 +978,18 @@ impl App {
     pub fn central(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
             let all = ui.available_rect_before_wrap();
-            let slices = self.show.slices && self.case().scan.is_some() && !self.ui.more.print.open;
+            let slices = self.four_views();
+            if !slices && self.full.pane.is_some() { self.enlarge(3); }
             let (w, h, gap) = (if slices { (all.width() * 0.27).round() } else { 0.0 }, all.height() / 3.0, 2.0);
             let mut rects: [Option<Rect>; 4] = std::array::from_fn(|k| (slices).then(|| Rect::from_min_size(all.min + vec2(0.0, h * k as f32), vec2(w - gap, h - gap))));
             rects[3] = Some(Rect::from_min_max(all.min + vec2(w, 0.0), all.max));
+            if let Some(f) = self.full.pane {
+                if self.full.by == 0.0 {
+                    self.full.by = rects[f].map_or(1.0, |r| (r.width() / all.width()).max(r.height() / all.height()));
+                    if f < 3 { self.zoom[f] *= self.full.by; }
+                }
+                rects = std::array::from_fn(|k| (k == f).then_some(all));
+            }
             for (k, r) in rects.into_iter().enumerate() {
                 if self.panes[k].rect != r { self.panes[k].rect = r; self.panes[k].dirty = true; }
                 let Some(r) = r else { continue };
@@ -951,7 +998,7 @@ impl App {
                 if let Some(id) = self.panes[k].id { ui.painter().image(id, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
                 if k < 3 { self.overlay_slice(ui, k); }
             }
-            self.overlay_3d(ui);
+            if self.panes[3].rect.is_some() { self.overlay_3d(ui); }
         });
     }
 }

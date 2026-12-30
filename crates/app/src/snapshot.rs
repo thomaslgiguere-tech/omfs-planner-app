@@ -50,7 +50,7 @@ fn name(app: &App) -> String {
 
 impl App {
     pub fn snapshot(&mut self) { let n = name(self); self.choose("Enregistrer l'image", services::system::Ask::Save(n), &[], |a, f| { let mut p = f[0].clone(); if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case("png")) { let mut n = p.into_os_string(); n.push(".png"); p = n.into(); } a.snapshot_to(p); }); }
-    pub fn snapshot_to(&mut self, to: PathBuf) { self.snap = Snap { to: Some(to), wait: 4 }; self.redraw(); }
+    pub fn snapshot_to(&mut self, to: PathBuf) { if self.full.pane.is_some_and(|k| k < 3) { self.enlarge(3); } self.snap = Snap { to: Some(to), wait: 4 }; self.redraw(); }
 
     /// Once per frame.
     pub fn take_snapshot(&mut self) {

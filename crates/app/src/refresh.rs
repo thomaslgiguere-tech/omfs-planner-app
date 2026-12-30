@@ -94,7 +94,7 @@ impl App {
             ("place", v.outer_rect.map(|r| [r.min.x, r.min.y]).save()), ("taille", v.inner_rect.map(|r| [r.width(), r.height()]).save()), ("plein_ecran", (v.fullscreen == Some(true)).save()),
             ("fichier", self.path.as_ref().map(|p| p.to_string_lossy().into_owned()).save()), ("a_enregistrer", self.unsaved().save()), ("cbct", self.ui.more.begin.cbct.as_ref().map(|p| p.to_string_lossy().into_owned()).save()),
             ("camera", Json::obj([("rot", c.rot.to_array().save()), ("center", c.center.save()), ("dist", c.dist.save()), ("ortho", c.ortho.save()), ("auto_ortho", c.auto_ortho.save())])),
-            ("viseur", self.cursor.save()), ("contraste", self.window.save()), ("zoom", self.zoom.save()), ("decalage", Json::Arr(self.pan.map(two).to_vec())),
+            ("viseur", self.cursor.save()), ("contraste", self.window.save()), ("zoom", self.zoom.save()), ("decalage", Json::Arr(self.pan.map(two).to_vec())), ("agrandie", self.full.pane.map(|k| (k as u32, self.full.by)).save()),
             ("objet", self.selected.save()), ("ouverts", Json::Arr(self.open.iter().map(|s| Json::Str(format!("{s:?}"))).collect())), ("actif", Json::Arr(vec![Json::Str(format!("{:?}", self.active))])),
             ("montrer", vec![s.slices, s.landmarks, s.wire, s.table, s.handles].save()), ("coupes_3d", s.planes_3d.save()),
             ("aides", vec![u.names, u.planes, u.planes_always, u.measures_always, u.closest].save()), ("coupe", u.section.save()), ("isole", self.isolated.save()),
@@ -147,6 +147,7 @@ impl App {
         if let Some(v) = get(j, "contraste") { self.window = v; }
         if let Some(v) = get(j, "zoom") { self.zoom = v; }
         if let Some(v) = get::<[[f32; 2]; 3]>(j, "decalage") { self.pan = v.map(Vec2::from_array); }
+        if let Some((k, by)) = get::<(u32, f32)>(j, "agrandie") && k < 4 { (self.full.pane, self.full.by) = (Some(k as usize), by); }
         self.selected = get::<Id>(j, "objet").filter(|i| self.case().get(*i).is_some());
         self.open = sections(j.get("ouverts")).into_iter().collect();
         if let Some(s) = sections(j.get("actif")).first() { self.active = *s; }

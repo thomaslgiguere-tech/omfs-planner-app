@@ -119,6 +119,7 @@ pub struct App {
     pub cursor: Vec3,
     pub window: (f32, f32),
     pub zoom: [f32; 3], // mm per point, 0 = fitted
+    pub full: crate::view::Full,
     pub pan: [Vec2; 3],
     pub contours: [(Option<(f32, u64, u64)>, Vec<Line>); 3],
     /// The object being worked on.
@@ -173,7 +174,7 @@ impl App {
         std::thread::spawn(move || { let _ = tx.send(kernel::solid::self_check()); ctx.request_repaint(); });
         Self {
             ctx: cc.egui_ctx.clone(), gpu: Gpu::new(state.device.clone(), state.queue.clone()), state, editor: Editor::default(), path: None, meshes: HashMap::new(), frame: 0, scan: 0, seen: (0, false),
-            cam: Camera::new(), anim: None, panes: Default::default(), cursor: Vec3::ZERO, window: (4000.0, 1000.0), zoom: [0.0; 3], pan: [Vec2::ZERO; 3], contours: Default::default(),
+            cam: Camera::new(), anim: None, panes: Default::default(), cursor: Vec3::ZERO, window: (4000.0, 1000.0), zoom: [0.0; 3], full: Default::default(), pan: [Vec2::ZERO; 3], contours: Default::default(),
             selected: None, grab: None, drag: None, pointer: Vec2::ZERO, wheel_rest: 0.0, ended: None, coasting: false, mods: Modifiers::NONE, tool: Tool::None,
             open: [Section::Case, Section::Objects, Section::View].into(), active: Section::Case,
             show: Show { slices: true, planes_3d: [false; 3], landmarks: false, wire: false, table: true, handles: false }, decor: Decor::default(),

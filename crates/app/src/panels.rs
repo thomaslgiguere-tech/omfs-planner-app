@@ -153,7 +153,11 @@ fn top(app: &mut App, ui: &mut Panel) {
             if plan && app.case().scan.is_some() {
                 let mut on = app.show.planes_3d.iter().any(|p| *p);
                 if ui.toggle_value(&mut on, "Radiographies en 3D").on_hover_text("Les trois coupes du CBCT dans la vue 3D").changed() { app.show.planes_3d = [on; 3]; dirty = true; }
-                dirty |= ui.toggle_value(&mut app.show.slices, "Coupes").on_hover_text("Les trois vues de coupe à gauche").changed();
+                if ui.toggle_value(&mut app.show.slices, "Coupes").on_hover_text("Les trois vues de coupe à gauche").changed() {
+                    dirty = true;
+                    // One view had all the place: the slices come back first.
+                    if app.full.pane.is_some() { app.show.slices = true; app.enlarge(3); }
+                }
             }
             if dirty { app.redraw(); }
             if app.remote.server.is_some() && ui.button(RichText::new("Assistant branché").color(Color32::from_rgb(255, 190, 80))).on_hover_text("Un assistant peut voir le cas et agir dessus. Cliquer pour débrancher").clicked() { app.remote.server = None; }
@@ -173,12 +177,13 @@ fn bottom(app: &mut App, ui: &mut Panel) {
         }
         let p: egui::Pos2 = app.pointer.to_array().into();
         let slice = app.panes[..3].iter().any(|q| q.rect.is_some_and(|r| r.contains(p)));
+        let twice = if app.full.pane.is_some() { "Double-clic : revenir aux quatre vues   ·   " } else if app.show.slices && app.case().scan.is_some() && !app.ui.more.print.open { "Double-clic : agrandir   ·   " } else { "" };
         let t = if app.grab.is_some() { "X Y Z : axe   ·   chiffres : valeur exacte   ·   Shift : précis   ·   Ctrl : par crans   ·   clic ou Entrée : accepter   ·   Échap : annuler" }
             else if app.brush == Some(kernel::sculpt::Brush::Mask) && !slice && app.ui.more.shop.pick != crate::workshop::Pick::Brush { if app.ui.more.shop.pick == crate::workshop::Pick::Lasso { "Glisser : entourer la zone   ·   Ctrl : enlever   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : terminer" } else { "Cliquer : prendre la face jusqu'à ses arêtes vives   ·   Ctrl : enlever   ·   glisser ou deux doigts : tourner   ·   Échap : terminer" } }
             else if app.session.as_ref().is_some_and(|s| s.paint.is_some()) && !slice { "Glisser : peindre   ·   Ctrl : effacer   ·   F : taille   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : terminer" }
             else if app.brush.is_some() && !slice { "Glisser : sculpter   ·   Shift : lisser   ·   Ctrl : inverser   ·   F : taille   ·   Shift + F : force   ·   W : maillage   ·   deux doigts ou bouton du milieu : tourner   ·   Échap : ranger le pinceau" }
-            else if slice { "Molette ou deux doigts : coupe suivante   ·   glisser : viseur   ·   glisser à droite : contraste   ·   gauche + droite : défiler   ·   Ctrl + molette : zoom   ·   bouton du milieu : déplacer" }
-            else { "Glisser : tourner   ·   Shift + glisser : déplacer   ·   molette ou pincer : zoom   ·   C : centrer   ·   1 3 7 : vues   ·   5 : perspective   ·   clic : choisir   ·   G R : bouger, tourner   ·   H : cacher   ·   / : isoler" };
+            else if slice { &format!("{twice}Molette ou deux doigts : coupe suivante   ·   glisser : viseur   ·   glisser à droite : contraste   ·   gauche + droite : défiler   ·   Ctrl + molette : zoom   ·   bouton du milieu : déplacer") }
+            else { &format!("{twice}Glisser : tourner   ·   Shift + glisser : déplacer   ·   molette ou pincer : zoom   ·   C : centrer   ·   1 3 7 : vues   ·   5 : perspective   ·   clic : choisir   ·   G R : bouger, tourner   ·   H : cacher   ·   / : isoler") };
         ui.add(egui::Label::new(RichText::new(t).size(12.0).color(DIM)).truncate());
     }));
 }
@@ -186,7 +191,7 @@ fn bottom(app: &mut App, ui: &mut Panel) {
 /// Messages, the plan's numbers over the view, the question before leaving a case.
 fn floating(app: &mut App, ctx: &egui::Context) {
     app.notes.retain(|n| n.at.elapsed().as_secs() < if n.bad { 14 } else { 6 });
-    let Some(view) = app.panes[3].rect.filter(|_| app.snap.to.is_none()) else { return };
+    let Some(view) = app.panes[3].rect.or(app.full.pane.and_then(|k| app.panes[k].rect)).filter(|_| app.snap.to.is_none()) else { return };
     if !app.notes.is_empty() {
         egui::Area::new(egui::Id::unique("messages")).fixed_pos(view.center_bottom() - vec2(0.0, 14.0)).pivot(Align2::CENTER_BOTTOM).interactable(false).show(ctx, |ui| {
             ui.set_max_width(view.width() * 0.7);
@@ -197,7 +202,7 @@ fn floating(app: &mut App, ctx: &egui::Context) {
     }
     // Only while a movement is being set: a locked one leaves the view clear.
     let moving = |p: &[Preset]| p.iter().filter_map(|p| movement::segment(app.case(), *p)).any(|o| o.visible && o.movement.as_ref().is_some_and(|m| !m.locked));
-    let on = app.show.table && match app.active { Section::Lefort | Section::Ceph => moving(&[Preset::Lefort, Preset::Bsso]), Section::Condyle => moving(&[Preset::ProxR, Preset::ProxL, Preset::Bsso]), Section::GenioMove => moving(&[Preset::Genio]), _ => false };
+    let on = app.show.table && app.panes[3].rect.is_some() && match app.active { Section::Lefort | Section::Ceph => moving(&[Preset::Lefort, Preset::Bsso]), Section::Condyle => moving(&[Preset::ProxR, Preset::ProxL, Preset::Bsso]), Section::GenioMove => moving(&[Preset::Genio]), _ => false };
     if !on || app.case().frame.is_none() { return; }
     let jaws = app.active != Section::GenioMove;
     let mut close = false;
