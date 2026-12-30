@@ -16,6 +16,7 @@ pub mod solid;
 pub mod tissue;
 pub mod topology;
 pub mod volume;
+pub mod wrap;
 
 pub use glam;
 pub use mesh::Mesh;

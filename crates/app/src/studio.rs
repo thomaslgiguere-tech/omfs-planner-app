@@ -19,6 +19,8 @@ pub struct Ui {
     pub with: Vec<Id>,
     /// Open edges and pieces of the mesh shown.
     state: Option<(u64, (usize, usize))>,
+    /// The object seen in a mirror, while its plane is being placed.
+    flipped: Option<(u64, std::sync::Arc<kernel::Mesh>)>,
 }
 
 const CHOSEN: [f32; 4] = [1.0, 0.55, 0.15, 1.0];
@@ -43,10 +45,46 @@ pub fn mine(app: &mut App, id: Id, melt: bool) -> Option<Id> {
 
 pub fn decor(app: &App, d: &mut Decor) {
     if app.active != Section::Create { return; }
+    draw_mirror(app, d);
     for o in app.ui.more.studio.with.iter().filter_map(|i| app.case().get(*i)).filter(|o| o.visible) {
         d.faded.insert(o.id, 0.0);
         d.meshes.push(Extra { mesh: o.mesh.0.clone(), pose: Affine3A::from_mat4(o.pose.as_affine3().into()), color: CHOSEN, flat: false });
     }
+}
+
+// --- The mirror
+
+pub fn before_frame(app: &mut App) {
+    let Tool::Mirror(id, _) = &app.tool else { app.ui.more.studio.flipped = None; return };
+    let Some(m) = app.case().get(*id).map(|o| o.mesh.clone()) else { app.tool = Tool::None; return };
+    if app.ui.more.studio.flipped.as_ref().is_none_or(|f| f.0 != m.uid) { app.ui.more.studio.flipped = Some((m.uid, std::sync::Arc::new(studio::flipped(&m)))); }
+}
+fn mirrored(app: &mut App, id: Id, plane: Option<studio::Mirror>) {
+    app.stop_brush();
+    let Some((new, said)) = app.now("Miroir", |c| { let p = plane.or_else(|| studio::median(c)).ok_or("Le plan médian du patient n'est pas défini")?; studio::mirror(c, id, p) }) else { return };
+    app.tool = Tool::None;
+    app.selected = Some(new);
+    app.say(said);
+}
+pub fn click_mirror(app: &mut App, h: crate::tools::Hit) {
+    let Tool::Mirror(id, mut l) = app.tool.clone() else { return };
+    l.push(h.at);
+    if l.len() < 3 { app.tool = Tool::Mirror(id, l); return; }
+    match studio::through([l[0], l[1], l[2]]) { Ok(p) => mirrored(app, id, Some(p)), Err(e) => app.warn(e) }
+}
+/// The points of the plane, and the object on the other side as soon as the mouse shows the third.
+fn draw_mirror(app: &App, d: &mut Decor) {
+    let Tool::Mirror(id, l) = &app.tool else { return };
+    let gold = [1.0, 0.85, 0.2, 1.0];
+    for p in l { d.ball(*p, 0.8, gold); }
+    let Some(r) = app.panes[3].rect.filter(|r| app.drag.is_none() && r.contains(app.pointer.to_array().into())) else { return };
+    let Some(h) = crate::tools::aim(app, app.pointer - kernel::glam::Vec2::new(r.min.x, r.min.y)) else { return };
+    if let Some(a) = l.last() { d.path(&[*a, h.at], gold, true); }
+    if l.len() < 2 { return; }
+    let (Ok(p), Some(o), Some((_, m))) = (studio::through([l[0], l[1], h.at]), app.case().get(*id), &app.ui.more.studio.flipped) else { return };
+    d.path(&[l[0], h.at], gold, true);
+    d.path(&[l[0], l[1]], gold, true);
+    d.meshes.push(Extra { mesh: m.clone(), pose: Affine3A::from_mat4(studio::across(&o.pose, p).as_affine3().into()), color: [0.3, 0.75, 1.0, 0.6], flat: false });
 }
 
 pub fn add_with(app: &mut App, id: Id) { let l = &mut app.ui.more.studio.with; if l.contains(&id) { l.retain(|x| *x != id); } else { l.push(id); } app.redraw(); }
@@ -76,6 +114,15 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
             app.run("Séparer les pièces", Box::new(move |c, p| studio::split(c, id, p)));
         }
         if ui.button("Copier").on_hover_text("Une copie libre ; l'original est caché").clicked() { app.stop_brush(); if let Some(n) = app.now("Copier", |c| guide::copy(c, id)) { app.selected = Some(n); } }
+        let known = studio::median(app.case()).is_some();
+        if known && ui.button("Miroir").on_hover_text("La même pièce de l'autre côté du plan médian du patient. L'original ne bouge pas").clicked() { mirrored(app, id, None); }
+        let placing = matches!(app.tool, Tool::Mirror(..));
+        if toggle(ui, placing, if known { "Miroir par 3 points" } else { "Miroir" }).on_hover_text("Trois clics donnent le plan ; la pièce apparaît de l'autre côté avant le dernier. L'original ne bouge pas").clicked() {
+            app.stop_brush();
+            app.show.handles = false;
+            app.tool = if placing { Tool::None } else { Tool::Mirror(id, vec![]) };
+            app.redraw();
+        }
         let on = app.show.handles && app.selected == Some(id) && app.case().get(id).is_some_and(|o| !o.locked);
         if toggle(ui, on, "Déplacer").on_hover_text("Flèches et anneaux. Au clavier : G et R").clicked() {
             app.stop_brush();
@@ -94,6 +141,7 @@ pub fn panel(app: &mut App, ui: &mut Panel) {
     let problem = app.case().guide.problem.clone();
     for p in problem.lines() { bad(ui, p); }
     crate::straps::panel(app, ui);
+    crate::wraps::panel(app, ui);
     fold(ui, "Unir et soustraire", true, |ui| unite(app, ui, id));
     fold(ui, "Couper", false, |ui| workshop::trims(app, ui, id, true));
     fold(ui, "Pinceaux et polissage", false, |ui| workshop::brushes(app, ui, id));
@@ -174,6 +222,8 @@ fn zone(app: &mut App, ui: &mut Panel, id: Id) {
         app.stop_brush();
         if let Some(n) = app.now("Coque sur la zone", |c| studio::shell(c, id, c.studio.gap, c.studio.thickness)) { app.selected = Some(n); app.say("Coque créée : elle est maintenant l'objet choisi"); }
     }
+    ui.separator();
+    if ui.add_enabled_ui(app.job.is_none(), |ui| toggle(ui, matches!(app.tool, Tool::Wrap(_)), "Enveloppe autour de l'objet")).inner.on_hover_text("Sans rien peindre : une coque lisse autour de tout l'objet, jusqu'à une ligne que vous tracez. Elle continue là où il a un trou ou s'arrête trop tôt ; cette partie inventée reste en violet").clicked() { crate::wraps::take(app, id); }
 }
 
 fn forms(app: &mut App, ui: &mut Panel, id: Option<Id>) {

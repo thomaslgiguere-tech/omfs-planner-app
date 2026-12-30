@@ -603,7 +603,7 @@ impl App {
                 self.drag = Some(if pick == Pick::Lasso { Drag::Lasso(vec![p]) } else { Drag::Press { from: p, shift: false } });
                 return;
             }
-            if button == B::Primary && self.tool == Tool::Trim { self.drag = Some(Drag::Line(p)); return; }
+            if button == B::Primary && matches!(self.tool, Tool::Trim | Tool::Wrap(_)) { self.drag = Some(Drag::Line(p)); return; }
             if button == B::Primary && let Some(s) = self.stroke_at(p, m) { self.drag = Some(s); return; }
             self.drag = match button {
                 B::Primary => match self.handle_at(p) {
@@ -653,7 +653,7 @@ impl App {
                     self.redraw();
                 }
                 Some(Drag::Lasso(l)) => crate::workshop::lasso(self, &l, !self.mods.ctrl),
-                Some(Drag::Line(from)) => { let to = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min)); crate::workshop::cut_along(self, from, to); }
+                Some(Drag::Line(from)) => { let to = self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min)); if let Tool::Wrap(id) = self.tool { crate::wraps::along(self, id, from, to); } else { crate::workshop::cut_along(self, from, to); } }
                 Some(d @ (Drag::Spot(_) | Drag::SliceMark(..))) => {
                     let still = (self.pointer - self.panes[3].rect.map_or(Vec2::ZERO, |r| v(r.min))).distance(self.ui.more.shop.pressed) < CLICK_MOVE;
                     crate::straps::let_go(self, &d, still);

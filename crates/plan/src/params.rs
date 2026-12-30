@@ -57,6 +57,13 @@ pub const STRAP_THICKNESS: f64 = 3.0;
 pub const STRAP_EDGE: f64 = 1.0;
 pub const STRAP_SINK: f64 = 0.5;
 pub const STRAP_COLOR: [f32; 4] = [0.45, 0.75, 0.60, 1.0];
+/// mm, shell around an object: its gap, the width of the hollows it passes over, and how much further than its own
+/// thickness from anything measured it counts as invented
+pub const WRAP_GAP: f64 = 1.0;
+pub const WRAP_SMOOTH: f64 = 40.0;
+pub const WRAP_INVENTED: f64 = 3.0;
+pub const WRAP_COLOR: [f32; 4] = [0.80, 0.76, 0.62, 1.0];
+pub const WRAP_INVENTED_COLOR: [f32; 4] = [0.66, 0.36, 0.86, 1.0];
 /// mm, stand under a part: height, how far it goes past it, how far the part sinks into it
 pub const STAND_HEIGHT: f64 = 5.0;
 pub const STAND_MARGIN: f64 = 3.0;

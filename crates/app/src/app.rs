@@ -502,6 +502,8 @@ impl eframe::App for App {
         crate::splints::before_frame(self);
         crate::workshop::before_frame(self);
         crate::straps::before_frame(self);
+        crate::wraps::before_frame(self);
+        crate::studio::before_frame(self);
         self.answer_calls();
         self.events(&ctx);
         if let Some((a, b, t)) = self.anim {

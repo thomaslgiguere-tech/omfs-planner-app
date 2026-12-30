@@ -17,6 +17,7 @@ pub struct Ui {
     pub shop: crate::workshop::Ui,
     pub studio: crate::studio::Ui,
     pub strap: crate::straps::Ui,
+    pub wrap: crate::wraps::Ui,
     pub begin: crate::begin::Ui,
     pub print: crate::print::Ui,
     /// The model whose settings changed: made again when the hand lets go.
@@ -34,6 +35,7 @@ pub fn decor(app: &App, d: &mut Decor) {
     crate::workshop::decor(app, d);
     crate::studio::decor(app, d);
     crate::straps::decor(app, d);
+    crate::wraps::decor(app, d);
     crate::models::decor(app, d);
     let case = app.case();
     if app.active == Section::Registration {

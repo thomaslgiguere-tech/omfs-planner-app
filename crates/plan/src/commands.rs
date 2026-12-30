@@ -187,6 +187,19 @@ pub static ALL: &[Command] = commands! {
     "take_back" "Reprendre une pièce unie" "object, step" |c, _, a| { let id = a.object(c, "object")?; crate::studio::take_back(c, id, a.num("step")? as u32)?; Ok(String::new()) };
     "melt" "Fondre les étapes dans la pièce" "object" |c, _, a| { let id = a.object(c, "object")?; crate::studio::melt(c, id) };
     "form" "Ajouter une forme" "kind (Cylinder, Block, Ball), at, normal" |c, _, a| { crate::studio::add_form(c, a.get("kind")?, a.point("at")?, a.point("normal")?); Ok(String::new()) };
+    "mirror" "Miroir" "object, a, b, c [x,y,z] (trois points du plan ; absents : plan médian du cas)" |c, _, a| {
+        let id = a.object(c, "object")?;
+        let plane = if *a.0.get("a") != Json::Null { crate::studio::through([a.point("a")?, a.point("b")?, a.point("c")?])? } else { crate::studio::median(c).ok_or("Le référentiel du patient n'est pas construit : donnez trois points du plan (a, b, c)")? };
+        crate::studio::mirror(c, id, plane).map(|r| r.1)
+    };
+    "wrap" "Enveloppe" "object (l'objet à envelopper, ou une enveloppe à modifier), at, normal [x,y,z] (limite ; normal vers le côté couvert), shift, gap, thickness, smooth (mm), over_cuts, turn (autre côté)" |c, p, a| {
+        let id = a.object(c, "object")?;
+        let mut w = match crate::wrap::get(c, id) { Some(w) => w.clone(), None => crate::wrap::start(c, id, a.point("at")?, a.point("normal")?)? };
+        for (k, v) in [("shift", &mut w.shift), ("gap", &mut w.gap), ("thickness", &mut w.thickness), ("smooth", &mut w.smooth)] { if let Ok(x) = a.num(k) { *v = x; } }
+        if *a.0.get("over_cuts") != Json::Null { w.over_cuts = a.flag("over_cuts"); }
+        if a.flag("turn") { w = w.turned(); }
+        crate::wrap::make(c, w, p)
+    };
     "form_edge" "Arrondi des bords" "object (cylindre ou bloc), edge (mm)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::soften(c, id, a.num("edge")?).map(|_| String::new()) };
     "strap" "Sangle" "object (la pièce : nouvelle sangle ; une sangle : la modifier), points [[x,y,z], …], closed, round, width, thickness, edge (mm)" |c, _, a| {
         let id = a.object(c, "object")?;

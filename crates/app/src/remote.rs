@@ -177,6 +177,8 @@ impl App {
             Some("with") => { self.stop_brush(); self.tool = Tool::With; }
             Some(k @ ("cylinder" | "block" | "ball")) => { use plan::studio::Shaped::*; self.stop_brush(); self.tool = Tool::Form(match k { "cylinder" => Cylinder, "block" => Block, _ => Ball }); }
             Some("strap") => { self.stop_brush(); self.tool = Tool::Strap(None); }
+            Some("mirror") => { self.stop_brush(); self.tool = Tool::Mirror(self.selected.ok_or("choisissez l'objet (select)")?, vec![]); }
+            Some("wrap") => { self.stop_brush(); self.tool = Tool::Wrap(self.selected.ok_or("choisissez l'objet (select)")?); }
             Some("rest") => { self.stop_brush(); self.tool = Tool::Rest; }
             _ => {}
         }

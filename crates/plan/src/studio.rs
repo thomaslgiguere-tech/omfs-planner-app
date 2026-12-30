@@ -6,6 +6,7 @@ use crate::params::*;
 use crate::parts::{self, Kind, Part, Step};
 use crate::splint::fr;
 use crate::strap::Strap;
+use crate::wrap::Wrap;
 use crate::{choices, record};
 use kernel::glam::{DAffine3, DMat3, DVec3};
 use kernel::solid::{self, Op, Solid};
@@ -32,6 +33,9 @@ record! {
         /// The straps laid on parts, and the sizes of the next one.
         pub straps: Vec<Strap> = vec![],
         pub strap: Strap = Strap::default(),
+        /// The shells around objects, and the settings of the next one.
+        pub wraps: Vec<Wrap> = vec![],
+        pub wrap: Wrap = Wrap::default(),
     }
 }
 
@@ -202,6 +206,48 @@ pub fn other_half(case: &mut Case, id: Id, n: u32) -> Result<Id, String> {
     let new = case.add(&format!("{} (autre moitié)", o.name), o.role, mesh);
     (new.pose, new.color) = (o.pose, o.color);
     Ok(new.id)
+}
+
+// --- The other side
+
+/// A plane to see an object in: a point of it and its direction.
+pub type Mirror = (DVec3, DVec3);
+/// The median plane of the case, once it has its clinical frame.
+pub fn median(case: &Case) -> Option<Mirror> { case.frame.map(|f| (f.translation, f.matrix3.x_axis)) }
+pub fn through(p: [DVec3; 3]) -> Result<Mirror, String> {
+    let n = (p[1] - p[0]).cross(p[2] - p[0]);
+    // Points nearly on one line would let the plane turn around it.
+    let long = p[0].distance(p[1]).max(p[1].distance(p[2])).max(p[2].distance(p[0]));
+    if long < 1.0 || n.length() / long < 1.0 { return Err("Ces trois points sont presque alignés : écartez-les".into()); }
+    Ok((p[0], n.normalize()))
+}
+const FLIP: DAffine3 = DAffine3 { matrix3: DMat3::from_diagonal(DVec3::new(-1.0, 1.0, 1.0)), translation: DVec3::ZERO };
+/// The same surface seen in a mirror, its faces still turned outwards, in its own coordinates.
+pub fn flipped(m: &Mesh) -> Mesh { Mesh::new(m.verts.iter().map(|v| kernel::glam::Vec3::new(-v.x, v.y, v.z)).collect(), m.tris.iter().map(|t| [t[0], t[2], t[1]]).collect()) }
+/// Where that surface goes to be on the other side: a plain movement, nothing is inverted in it.
+pub fn across(pose: &DAffine3, (at, n): Mirror) -> DAffine3 {
+    let turn = DMat3::from_cols(DVec3::X - 2.0 * n.x * n, DVec3::Y - 2.0 * n.y * n, DVec3::Z - 2.0 * n.z * n);
+    DAffine3 { matrix3: turn, translation: 2.0 * at.dot(n) * n } * *pose * FLIP
+}
+/// The part made again on the other side. The original does not move.
+pub fn mirror(case: &mut Case, id: Id, plane: Mirror) -> Result<(Id, String), String> {
+    let o = case.get(id).ok_or("Choisissez l'objet")?.clone();
+    let role = if guide::is_part(case, &o) && o.role != Role::Scan { o.role } else { Role::Other };
+    // Letters would read backwards.
+    let written = parts::steps(&o).iter().any(|s| s.kind == Kind::Text && s.on);
+    let mesh = match &o.part {
+        Some(p) if written => flipped(&parts::made(&Part { base: p.base.clone(), steps: p.steps.iter().filter(|s| s.kind != Kind::Text).cloned().collect(), next: p.next }, guide::clear(case, id))?.0),
+        _ => flipped(&o.mesh),
+    };
+    // A simple shape is its own mirror image: its sizes can still be typed.
+    let form = form(case, id).filter(|_| parts::steps(&o).is_empty()).cloned();
+    let mesh: crate::case::Shape = if form.is_some() { o.mesh.clone() } else { mesh.into() };
+    let new = case.add(&format!("{} (miroir)", o.name), role, mesh);
+    (new.pose, new.color) = (across(&o.pose, plane), o.color);
+    let new = new.id;
+    if let Some(f) = form { case.studio.forms.push(Form { object: new, ..f }); }
+    case.guide.target = Some(new);
+    Ok((new, if written { "Refaite de l'autre côté, sans son texte, qui serait à l'envers".into() } else { "Refaite de l'autre côté ; l'original n'a pas bougé".into() }))
 }
 
 // --- Simple shapes
@@ -597,6 +643,35 @@ mod tests {
         assert!(c.objects.iter().filter(|o| o.visible).count() == 2 && !c.get(copy).unwrap().visible);
         let one = c.named("Scène · 2").unwrap().id;
         assert!(split(&mut c, one, &Default::default()).is_err());
+    }
+
+    #[test]
+    fn made_again_on_the_other_side() {
+        let mut c = Case::default();
+        // A shape without any symmetry, turned and away from the plane.
+        let a = block(&mut c, "Pièce", DVec3::ZERO, DVec3::new(20.0, 10.0, 6.0));
+        let b = block(&mut c, "Coin", DVec3::new(9.0, 4.0, 5.0), DVec3::new(4.0, 3.0, 8.0));
+        combine(&mut c, a, &[b], Blend::Union, &Default::default()).unwrap();
+        c.get_mut(a).unwrap().pose = DAffine3::from_translation(DVec3::new(30.0, 5.0, -8.0)) * DAffine3::from_rotation_z(0.3) * DAffine3::from_rotation_x(0.5);
+        let before = c.get(a).unwrap().placed();
+        let plane = through([DVec3::new(2.0, 0.0, 0.0), DVec3::new(4.0, 30.0, 0.0), DVec3::new(2.0, 0.0, 30.0)]).unwrap();
+        let (m, _) = mirror(&mut c, a, plane).unwrap();
+        let (o, now) = (c.get(m).unwrap(), c.get(m).unwrap().placed());
+        // A plain movement, the same volume, faces outwards, and each point opposite the one it comes from.
+        assert!((o.pose.matrix3.determinant() - 1.0).abs() < 1e-9 && (now.volume() / before.volume() - 1.0).abs() < 1e-6 && whole(&c, m));
+        for (p, q) in before.verts.iter().zip(&now.verts) {
+            let (p, q) = (p.as_dvec3(), q.as_dvec3());
+            assert!((p - 2.0 * (p - plane.0).dot(plane.1) * plane.1).distance(q) < 1e-4);
+        }
+        assert!(c.get(a).unwrap().placed().verts == before.verts && c.get(a).unwrap().visible);
+        // Twice: back where it was.
+        let (n, _) = mirror(&mut c, m, plane).unwrap();
+        assert!(c.get(n).unwrap().placed().verts.iter().zip(&before.verts).all(|(p, q)| p.distance(*q) < 1e-3));
+        // A simple shape keeps its sizes.
+        let f = add_form(&mut c, Shaped::Cylinder, DVec3::X * 20.0, DVec3::new(1.0, 1.0, 0.0));
+        let (g, _) = mirror(&mut c, f, plane).unwrap();
+        assert!(form(&c, g).is_some() && resize(&mut c, g, 1, 30.0).is_ok());
+        assert!(through([DVec3::ZERO, DVec3::X * 10.0, DVec3::X * 20.0]).is_err() && median(&c).is_none());
     }
 
     #[test]

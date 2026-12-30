@@ -48,6 +48,10 @@ pub enum Tool {
     Form(plan::studio::Shaped),
     /// A strap laid along points: the part and the first point, until there is a second.
     Strap(Option<(Id, DVec3)>),
+    /// Three points of the plane an object is mirrored in.
+    Mirror(Id, Vec<DVec3>),
+    /// The lower limit of the shell around an object, drawn as a line.
+    Wrap(Id),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -55,7 +59,7 @@ pub enum Spot { Cover(usize), Curve(usize), Outline(usize), Strap(usize), Spring
 
 impl Tool {
     pub fn takes_slices(&self) -> bool { matches!(self, Tool::Landmark(_)) }
-    pub fn needs_surface(&self) -> bool { !matches!(self, Tool::Sleeve | Tool::Trim | Tool::Female(Some(_)) | Tool::Form(_)) }
+    pub fn needs_surface(&self) -> bool { !matches!(self, Tool::Sleeve | Tool::Trim | Tool::Female(Some(_)) | Tool::Form(_) | Tool::Wrap(_)) }
     pub fn workshop(&self) -> bool { matches!(self, Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest) }
 }
 
@@ -99,9 +103,10 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
 
 pub fn click(app: &mut App, h: Hit) {
     match app.tool.clone() {
-        Tool::None | Tool::Cuts | Tool::Form(_) => {}
+        Tool::None | Tool::Cuts | Tool::Form(_) | Tool::Wrap(_) => {}
         Tool::With => crate::studio::add_with(app, h.object),
         Tool::Strap(_) => crate::straps::click(app, h),
+        Tool::Mirror(..) => crate::studio::click_mirror(app, h),
         Tool::Outline => { app.now("Point du contour", |c| plan::outline::add(c, h.object, h.at)); }
         Tool::Piece => crate::begin::click(app, h.object, h.at),
         Tool::Screw(_) | Tool::Sleeve | Tool::Fixation | Tool::Irrigation(_) | Tool::Trim | Tool::Bar(_) | Tool::Female(_) | Tool::Arm(_) | Tool::Rest => crate::workshop::click(app, h),
@@ -161,6 +166,7 @@ pub fn back(app: &mut App) {
         Tool::Spring(key) => { app.now("Retirer un point", |c| { let s = &mut c.occlusion.springs; if s.iter().any(|p| p.key == key && p.lower.is_none()) { s.retain(|p| p.key != key); } Ok(()) }); }
         Tool::Text(id, Some(_)) => app.tool = Tool::Text(id, None),
         Tool::Strap(_) => crate::straps::back(app),
+        Tool::Mirror(id, l) if !l.is_empty() => app.tool = Tool::Mirror(id, l[..l.len() - 1].to_vec()),
         _ => app.undo(false),
     }
     app.redraw();
@@ -176,6 +182,8 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Curve => "Courbe d'arcade : cliquez les cuspides d'un bout à l'autre   ·   Retour : enlever le dernier   ·   Entrée : terminer".into(),
         Tool::Outline => crate::workshop::outline_prompt(app),
         Tool::Strap(_) => crate::straps::prompt(app),
+        Tool::Wrap(_) => "Enveloppe : placez la vue, puis glissez une ligne là où elle doit s'arrêter. Le haut de l'écran est couvert   ·   Échap : arrêter".into(),
+        Tool::Mirror(_, l) => format!("Miroir : cliquez le {} point du plan, n'importe où sur le patient ou les pièces   ·   Retour : reprendre   ·   Échap : arrêter", ["premier", "deuxième", "troisième"][l.len().min(2)]),
         Tool::With => "Cliquez les objets à unir ou à soustraire (orange : choisi ; un autre clic l'enlève)   ·   Entrée ou Échap : terminer".into(),
         Tool::Form(k) => format!("{} : cliquez où le placer, sur une surface ou dans le vide   ·   Échap : annuler", k.label()),
         Tool::Wire => "Trous pour fil : cliquez dans le débord vers la joue   ·   Retour : enlever le dernier   ·   Échap : terminer".into(),

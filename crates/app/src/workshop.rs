@@ -182,7 +182,7 @@ pub fn aim(app: &App, p: Vec2) -> Option<Hit> {
 }
 fn arm_from(c: &Case, model: bool) -> Option<Id> { if model { pins::waiting(c, true)?.cap } else { pins::cap(c) } }
 
-fn ray(app: &App, p: Vec2) -> (DVec3, DVec3) { let (o, d) = app.cam.ray(p, app.view_size()); (o.as_dvec3(), d.as_dvec3()) }
+pub fn ray(app: &App, p: Vec2) -> (DVec3, DVec3) { let (o, d) = app.cam.ray(p, app.view_size()); (o.as_dvec3(), d.as_dvec3()) }
 /// The place in a plane under the mouse. Seen almost edge-on, where a pixel would mean centimetres: only sideways, at the depth of `from`.
 fn on_plane((o, d): (DVec3, DVec3), (p, n): (DVec3, DVec3), from: DVec3) -> DVec3 {
     let k = d.dot(n);
