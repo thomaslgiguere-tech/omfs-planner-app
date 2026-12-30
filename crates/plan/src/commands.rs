@@ -168,6 +168,26 @@ pub static ALL: &[Command] = commands! {
         crate::model::set(c, id, |d| { if let Ok(h) = a.num("height") { d.height = h; } for (k, v) in [("palate", &mut d.palate), ("bar", &mut d.bar), ("flip", &mut d.flip)] { if *a.0.get(k) != Json::Null { *v = a.flag(k); } } });
         crate::model::make(c, id, p)
     };
+    "model_adopt" "Utiliser un objet comme empreinte" "object" |c, _, a| { let id = a.object(c, "object")?; crate::model::adopt(c, id) };
+    "model_cuts" "Traits sur le modèle du haut" "object (scan), choose (numéros à cocher ou décocher, de 0, depuis la droite du patient), free (points [x,y,z] par où passer)" |c, _, a| {
+        use crate::pieces::{self, Mark};
+        let id = a.object(c, "object")?;
+        let r = pieces::read(c, id)?;
+        for k in a.0.get("choose").list().iter().filter_map(|j| j.num()) {
+            let l = r.shown(&crate::model::of(c, id).cuts);
+            let k = l.get(k as usize).ok_or("numéro de trait inconnu")?;
+            pieces::toggle(c, id, Mark { s: k.s, free: k.free })?;
+        }
+        for p in a.0.get("free").list() {
+            let q = r.frame.flat2(c.get(id).unwrap().pose.inverse().transform_point3(kernel::glam::DVec3::load(p)?));
+            let s = r.place(q, &crate::model::of(c, id).cuts).ok_or("Trop loin de l'arcade, ou trop près d'un trait choisi")?;
+            pieces::toggle(c, id, Mark { s, free: true })?;
+        }
+        let l = crate::model::of(c, id).cuts;
+        Ok(r.shown(&l).iter().enumerate().map(|(i, k)| format!("{i} : {:.1} mm{}{}", k.s - r.mid, if k.free { ", libre" } else { "" }, if pieces::picked(&l, k) { ", choisi" } else { "" })).collect::<Vec<_>>().join(" ; "))
+    };
+    "model_split" "Séparer les segments du modèle" "object (scan)" |c, p, a| { let id = a.object(c, "object")?; crate::pieces::split(c, id, p) };
+    "model_join" "Annuler la séparation du modèle" "object (scan)" |c, _, a| { let id = a.object(c, "object")?; crate::pieces::unsplit(c, id); Ok(String::new()) };
     "model_merge" "Fusionner dents + os" "" |c, p, _| crate::model::merge(c, p);
     "bite_check" "Vérifier l'occlusion (STL Bite)" "" |c, p, _| crate::model::check_bite(c, p);
     "model_pin" "Femelle sur le modèle du bas" "at" |c, _, a| { let (l, u) = crate::model::pin_models(c); let (l, u) = (l.ok_or("Créez d'abord le modèle du bas")?, u.ok_or("Créez d'abord le modèle du haut")?); let up = crate::model::floor(c, l).ok_or("Modèle introuvable")?.1; let s = pins::draft_model(c, l, u, a.point("at")?, up)?; pins::add(c, s) };

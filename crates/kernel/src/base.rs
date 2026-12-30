@@ -74,14 +74,22 @@ impl Seen {
 }
 
 /// Crowns and the gingiva right under them: less than `band` below the cusp tips around.
-fn teeth_zone(flat: &[DVec2], h: &[f64], r: &Rules) -> Vec<bool> {
+fn teeth_zone(flat: &[DVec2], h: &[f64], r: &Rules) -> Vec<bool> { zone(flat, h, r.teeth_band, r.teeth_radius, r.spread) }
+fn zone(flat: &[DVec2], h: &[f64], band: f64, radius: f64, spread: f64) -> Vec<bool> {
     let g = Seen::new(flat, 1.0, 0.0);
     let mut top = vec![f64::NEG_INFINITY; g.len()];
     for (p, h) in flat.iter().zip(h) { let k = g.id(g.at(*p)); top[k] = top[k].max(*h); }
     let most = h.iter().copied().fold(f64::MIN, f64::max);
-    for t in &mut top { if *t < most - r.spread { *t = f64::NEG_INFINITY; } } // not a cusp tip
-    let near = g.grown(&top, r.teeth_radius.ceil() as i64);
-    flat.iter().zip(h).map(|(p, h)| { let t = near[g.id(g.at(*p))]; t.is_finite() && *h > t - r.teeth_band }).collect()
+    for t in &mut top { if *t < most - spread { *t = f64::NEG_INFINITY; } } // not a cusp tip
+    let near = g.grown(&top, radius.ceil() as i64);
+    flat.iter().zip(h).map(|(p, h)| { let t = near[g.id(g.at(*p))]; t.is_finite() && *h > t - band }).collect()
+}
+/// The crowns of an open scan: its points less than `band` below the cusp tips within `radius`.
+pub fn crowns(m: &Mesh, up: DVec3, band: f64, radius: f64, spread: f64) -> Vec<bool> {
+    let (u, v) = up.any_orthonormal_pair();
+    let flat: Vec<DVec2> = m.verts.iter().map(|p| { let p = p.as_dvec3(); dvec2(p.dot(u), p.dot(v)) }).collect();
+    let h: Vec<f64> = m.verts.iter().map(|p| p.as_dvec3().dot(up)).collect();
+    zone(&flat, &h, band, radius, spread)
 }
 fn middle(flat: &[DVec2], keep: &[bool]) -> DVec2 {
     let (s, n) = flat.iter().zip(keep).filter(|x| *x.1).fold((DVec2::ZERO, 0usize), |(s, n), x| (s + *x.0, n + 1));

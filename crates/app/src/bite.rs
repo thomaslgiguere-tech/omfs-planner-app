@@ -33,7 +33,7 @@ pub struct Ui {
 }
 impl Default for Ui { fn default() -> Self { Self { map: false, ghost: false, springs: true, adjust: false, see_through: false, overlap: None, tinted: None, hover: None, path: Default::default(), play: None } } }
 
-fn pose(m: &DAffine3) -> Affine3A { Affine3A::from_mat4(m.as_affine3().into()) }
+pub fn pose(m: &DAffine3) -> Affine3A { Affine3A::from_mat4(m.as_affine3().into()) }
 
 /// What the overlap depends on: nothing else recomputes it.
 fn state(c: &Case) -> Vec<u64> {
@@ -99,7 +99,7 @@ fn coil(d: &mut Decor, a: DVec3, b: DVec3, eye: DVec3, c: [f32; 4]) {
     d.path(&p, c, true);
 }
 
-fn lines(d: &mut Decor, l: &[[Vec3; 2]], m: &DAffine3, color: [f32; 4], dashed: Option<Vec3>) {
+pub fn lines(d: &mut Decor, l: &[[Vec3; 2]], m: &DAffine3, color: [f32; 4], dashed: Option<Vec3>) {
     let m = pose(m);
     for [a, b] in l {
         if let Some(c) = dashed && (((*a + *b) / 2.0).distance(c) as f64 / params::SEG_DASH) as i64 % 2 == 1 { continue; }

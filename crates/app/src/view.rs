@@ -65,7 +65,7 @@ pub struct Full {
     down: Option<(Vec2, bool, (Vec3, Option<Id>))>,
     last: Option<(Instant, Vec2, (Vec3, Option<Id>))>,
 }
-const DOUBLE_CLICK: u128 = 450; // ms
+pub const DOUBLE_CLICK: u128 = 450; // ms
 
 /// What can be moved by hand now: whom, pivot, axes, and whether it may slide.
 struct Movable { id: Id, pivot: Vec3, axes: [Vec3; 3], slides: bool }
@@ -686,6 +686,7 @@ impl App {
                         if let Some((_, tri)) = self.sculpt_hit(ray, false) { crate::workshop::mask_face(self, tri, !self.mods.ctrl); }
                     }
                     else if self.tool == Tool::Cuts { crate::bite::click_cut(self, from); }
+                    else if let Tool::Saw(id) = self.tool { crate::pieces::click(self, id, from); }
                     else if crate::workshop::free(&self.tool) { crate::workshop::click_free(self, from); }
                     else if self.tool != Tool::None {
                         // A near miss, such as the gap between two incisors, takes the surface beside it.
@@ -713,6 +714,7 @@ impl App {
             return;
         }
         if self.tool == Tool::Cuts && self.drag.is_none() { crate::bite::hover(self, p); }
+        if let Tool::Saw(id) = self.tool && self.drag.is_none() { crate::pieces::hover(self, id, p); }
         if crate::workshop::free(&self.tool) && self.drag.is_none() { crate::workshop::hover(self, p); }
         if self.tool != Tool::None || !self.decor.spots.is_empty() || crate::thick::on(self) { self.panes[3].dirty = true; }
         if let Some(Drag::Press { from, shift }) = self.drag && (p - from).length() > CLICK_MOVE {

@@ -21,6 +21,7 @@ pub mod outline;
 #[allow(clippy::approx_constant)]
 pub mod params;
 pub mod parts;
+pub mod pieces;
 pub mod pins;
 pub mod plate;
 pub mod registration;

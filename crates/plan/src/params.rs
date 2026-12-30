@@ -742,6 +742,30 @@ pub const SEG_HOLD_DEFAULT: f64 = 70.0;
 pub const SEG_HOLD_STIFFNESS: f64 = 500.0;
 /// share of the guidance given to the contact-curve springs ("Selon la courbe")
 pub const SEG_CURVE_SHARE: f64 = 0.5;
+// --- A printed model in segments (the values of the mini OMFS Planner)
+/// mm under the neighbouring cusp tips read as crowns.
+pub const SEG_CROWN_BAND: f64 = 6.0;
+/// mm either side over which a cut's own direction is taken: about one tooth, so it stays square to the arch.
+pub const SEG_DIRECTION_SPAN: f64 = 7.0;
+/// mm either side of a contact where the lowest point between the two teeth is looked for.
+pub const SEG_REFINE: f64 = 1.5;
+/// mm: farther than this from the arch, the mouse shows no free cut.
+pub const SEG_MANUAL_REACH: f64 = 12.0;
+/// mm: a free cut is never closer than this to a chosen one; a proposed one this close to it is hidden.
+pub const SEG_MANUAL_GAP: f64 = 2.0;
+/// mm: dashes of the arch line, and of the midline where there is no palate.
+pub const SEG_GUIDE_DASH: f64 = 1.2;
+pub const SEG_ARCH_COLOUR: [f32; 4] = [0.1, 0.35, 0.9, 0.9];
+/// mm: how far the cutting solid reaches outside the arch, to the side, and past the model's height.
+pub const SEG_CUTTER_OUT: f64 = 40.0;
+pub const SEG_CUTTER_SIDE: f64 = 120.0;
+pub const SEG_CUTTER_OVER: f64 = 10.0;
+/// mm: past the midline, where the other side is already cut: two cuts on the same plane would leave a fin.
+pub const SEG_CUTTER_LAP: f64 = 0.01;
+/// mm³: smaller crumbs left by a cut are removed.
+pub const SEG_CRUMB_VOLUME: f64 = 1.0;
+/// mm: an arch scan whose largest side is outside this range is probably not in mm.
+pub const SCAN_SIZE: [f64; 2] = [25.0, 200.0];
 /// s, reading a DICOM series
 pub const DICOM_TIMEOUT: usize = 600;
 /// Nouveau cas: 'PRECISE' (~20-30 min, as the Segmentator app) or 'FAST' (~3-5 min)

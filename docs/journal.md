@@ -211,3 +211,15 @@ Tout ce qui n'est pas commenté reste comme c'est.
 - [ ] **147.** « Adoucir au pinceau » ne touche que la nouvelle partie. « Continuer avec un autre objet » garde ce qui est fait.
 - [ ] **148.** Parité avec l'add-on sur des formes inventées : mêmes triangles gardés, volume à 0,03 % près. Au creux du raccord, l'écart va jusqu'à 0,18 mm, pour 0,10 visé (`essais/parite_swap`). Pas encore essayé sur un vrai buste ni un vrai condyle.
 - [ ] **149.** S agrandit l'objet choisi, comme dans Blender. Une copie est faite si l'objet vient du patient.
+
+## U. « Modèle imprimé » : tous les outils du mini planner pour DO (2026-12-30)
+
+- [ ] **150.** Demande du chirurgien : le module « Modèles imprimés » remplace le mini OMFS Planner pour DO. Fermer le scan, la barre et le texte existaient déjà. Ajoutés : couper en segments, exporter tout, utiliser un STL déposé sous n'importe quel nom.
+- [ ] **151.** « Couper en segments », « Choisir les traits » : vue de dessus, incisives en haut. Le trait jaune suit la souris ; un double-clic le pose. Les pointillés noirs entre les dents se choisissent d'un clic, et un clic sur un trait orange l'enlève.
+- [ ] **152.** Le reste de la scène est caché pendant qu'on choisit les traits. Les segments se colorent à mesure, exactement comme ils seront coupés.
+- [ ] **153.** « Séparer les segments » : sans épaisseur de coupe, chaque segment est un solide fermé sur la même base. La barre de renfort n'y est pas. Le modèle entier est gardé, caché ; « Annuler la séparation » le ramène avec les mêmes traits.
+- [ ] **154.** Les textes déjà gravés sur le modèle restent sur les segments (le mini planner les perdait). Dans un segment, ils ne se modifient plus : mieux vaut écrire après la coupe.
+- [ ] **155.** Seul le modèle du haut se coupe, comme dans le mini planner. « Haut » ou « Bas » se choisit à la main si le nom du fichier ne le dit pas.
+- [ ] **156.** « Exporter tous les modèles » : ce qui est visible est coché. Chaque fichier est relu et vérifié. Un fichier que l'application n'a pas écrit n'est jamais écrasé (« _imprimable » est ajouté au nom).
+- [ ] **157.** Parité avec le mini planner sur des arcades synthétiques : mêmes traits, volumes à 0,41 % près (`essais/parite_segments`). Le mini planner peut laisser une lamelle sans épaisseur au milieu du palais, quand il y a deux traits du même côté : à corriger là-bas s'il sert encore.
+- [ ] **158.** Essayé aussi sur l'arcade du cas anonymisé : 15 traits proposés, coupe en un quart de seconde. À juger par le chirurgien : la place des traits proposés. Rien n'a encore été imprimé.

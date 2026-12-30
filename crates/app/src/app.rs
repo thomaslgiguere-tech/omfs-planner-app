@@ -501,6 +501,7 @@ impl eframe::App for App {
         crate::begin::before_frame(self);
         crate::print::before_frame(self);
         crate::bite::before_frame(self);
+        crate::pieces::before_frame(self);
         crate::splints::before_frame(self);
         crate::workshop::before_frame(self);
         crate::straps::before_frame(self);

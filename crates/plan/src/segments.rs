@@ -45,9 +45,10 @@ pub const BONY_MAKER: &str = "Montage occlusal: os";
 pub struct Frame { pub origin: DVec3, pub anterior: DVec3, pub left: DVec3, pub occlusal: DVec3 }
 impl Frame {
     /// (left, anterior) and the height towards the cusps.
-    fn flat(&self, p: DVec3) -> (DVec2, f64) { let r = p - self.origin; (DVec2::new(r.dot(self.left), r.dot(self.anterior)), r.dot(self.occlusal)) }
-    fn dir(&self, q: DVec2) -> DVec3 { q.x * self.left + q.y * self.anterior }
-    fn at(&self, q: DVec2, h: f64) -> DVec3 { self.origin + self.dir(q) + h * self.occlusal }
+    pub(crate) fn flat(&self, p: DVec3) -> (DVec2, f64) { let r = p - self.origin; (DVec2::new(r.dot(self.left), r.dot(self.anterior)), r.dot(self.occlusal)) }
+    pub fn flat2(&self, p: DVec3) -> DVec2 { self.flat(p).0 }
+    pub(crate) fn dir(&self, q: DVec2) -> DVec3 { q.x * self.left + q.y * self.anterior }
+    pub fn at(&self, q: DVec2, h: f64) -> DVec3 { self.origin + self.dir(q) + h * self.occlusal }
 }
 
 /// Two pieces of plane without thickness: between two teeth, tilted midway between their roots; then across the
@@ -70,9 +71,9 @@ pub struct Setup {
     pub lines: Vec<Vec<[Vec3; 2]>>, pub midline: Vec<[Vec3; 2]>,
 }
 
-fn flat3(p: DVec2) -> Vec3 { Vec3::new(p.x as f32, p.y as f32, 0.0) }
+pub(crate) fn flat3(p: DVec2) -> Vec3 { Vec3::new(p.x as f32, p.y as f32, 0.0) }
 fn mean(p: impl Iterator<Item = DVec3>) -> DVec3 { let (s, n) = p.fold((DVec3::ZERO, 0usize), |(s, n), p| (s + p, n + 1)); s / n.max(1) as f64 }
-fn median(mut v: Vec<f64>, share: f64) -> f64 { if v.is_empty() { return 0.0; } v.sort_by(f64::total_cmp); let x = share * (v.len() - 1) as f64; let k = x as usize; v[k] + (v[(k + 1).min(v.len() - 1)] - v[k]) * x.fract() }
+pub(crate) fn median(mut v: Vec<f64>, share: f64) -> f64 { if v.is_empty() { return 0.0; } v.sort_by(f64::total_cmp); let x = share * (v.len() - 1) as f64; let k = x as usize; v[k] + (v[(k + 1).min(v.len() - 1)] - v[k]) * x.fract() }
 fn main_axes(p: &[DVec3]) -> [DVec3; 3] {
     let c = mean(p.iter().copied());
     let mut a = [[0.0; 3]; 3];
@@ -102,7 +103,7 @@ fn frame(crown: &[DVec3], gum: &[DVec3], up: DVec3, incisor: Option<DVec3>) -> F
 }
 
 /// Through the middle of the crowns, from the patient's right end to the left one.
-fn arch_curve(p: &[DVec2]) -> (Vec<DVec2>, Vec<f64>) {
+pub(crate) fn arch_curve(p: &[DVec2]) -> (Vec<DVec2>, Vec<f64>) {
     let mut bins = vec![vec![]; 180];
     for q in p { bins[(((q.x.atan2(q.y).to_degrees() + 179.0) / 2.0).floor().clamp(0.0, 179.0)) as usize].push(*q); }
     let mut st: Vec<DVec2> = bins.into_iter().filter(|b| b.len() >= SEG_MIN_BIN_POINTS).map(|b| DVec2::new(median(b.iter().map(|q| q.x).collect(), 0.5), median(b.iter().map(|q| q.y).collect(), 0.5))).collect();
@@ -117,23 +118,24 @@ fn arch_curve(p: &[DVec2]) -> (Vec<DVec2>, Vec<f64>) {
     (curve, fine)
 }
 
-struct Points { flat: Vec<(DVec2, f64)>, normal: Vec<DVec2> }
+pub(crate) struct Points { pub flat: Vec<(DVec2, f64)>, pub normal: Vec<DVec2> }
 
 /// At each place along the arch: how many surface points face along it, in a thin slice across it. Those are the
-/// walls between two teeth: a slice through the middle of a tooth meets only its outline.
-fn walls(curve: &[DVec2], tangent: &[DVec2], p: &Points, crown: &[(DVec2, f64)]) -> Vec<f64> {
+/// walls between two teeth: a slice through the middle of a tooth meets only its outline. `under`: how far below the
+/// crowns' edge it is read, mm.
+pub(crate) fn walls(curve: &[DVec2], tangent: &[DVec2], p: &Points, crown: &[(DVec2, f64)], under: f64) -> Vec<f64> {
     let sharp = SEG_WALL_ANGLE.to_radians().cos();
     curve.par_iter().zip(tangent).map(|(c, t)| {
         let n = t.perp();
         let near: Vec<f64> = crown.iter().filter(|(q, _)| { let d = *q - *c; d.dot(*t).abs() < 2.0 && d.dot(n).abs() < SEG_CROSS }).map(|x| x.1).collect();
         if near.len() < 3 { return 0.0; }
         let gum = median(near, 0.02);
-        p.flat.iter().zip(&p.normal).filter(|((q, h), m)| { let d = *q - *c; d.dot(*t).abs() < SEG_SLAB && d.dot(n).abs() < SEG_CROSS && *h > gum - SEG_ROOT_DEPTH && m.dot(*t).abs() > sharp * m.length().max(1e-9) }).count() as f64
+        p.flat.iter().zip(&p.normal).filter(|((q, h), m)| { let d = *q - *c; d.dot(*t).abs() < SEG_SLAB && d.dot(n).abs() < SEG_CROSS && *h > gum - under && m.dot(*t).abs() > sharp * m.length().max(1e-9) }).count() as f64
     }).collect()
 }
 
 /// Clear peaks of the walls' signal, away from the ends: the contacts. No assumption on the width of the teeth.
-fn contacts(s: &[f64], all: &[Vec<f64>], mid: f64) -> Vec<f64> {
+pub(crate) fn contacts(s: &[f64], all: &[Vec<f64>], mid: f64) -> Vec<f64> {
     let n = s.len();
     let mut score = vec![0.0; n];
     for w in all {
@@ -157,6 +159,12 @@ fn contacts(s: &[f64], all: &[Vec<f64>], mid: f64) -> Vec<f64> {
     out
 }
 
+/// Direction of the curve, averaged over this many mm either side.
+pub(crate) fn tangents(curve: &[DVec2], span: f64) -> Vec<DVec2> {
+    let (k, n) = ((span / SEG_STEP) as usize, curve.len());
+    (0..n).map(|i| (curve[(i + k).min(n - 1)] - curve[i.saturating_sub(k)]).normalize_or_zero()).collect()
+}
+
 impl Setup {
     fn station(&self, q: DVec2) -> usize { self.near.nearest(flat3(q), f32::MAX).map_or(0, |x| x.0 as usize) }
     /// How far inside the middle of the crowns, towards the palate.
@@ -172,12 +180,11 @@ impl Setup {
         let scan = flat(&mesh, &is);
         let (curve, s) = arch_curve(&scan.flat.iter().map(|x| x.0).collect::<Vec<_>>());
         if curve.len() < 40 { return Err("La forme de l'arcade n'a pas été reconnue".into()); }
-        let k = (SEG_TANGENT_SPAN / SEG_STEP) as usize;
         let n = curve.len();
-        let tangent: Vec<DVec2> = (0..n).map(|i| (curve[(i + k).min(n - 1)] - curve[i.saturating_sub(k)]).normalize_or_zero()).collect();
+        let tangent = tangents(&curve, SEG_TANGENT_SPAN);
         let t = teeth.map(|t| flat(t, &|_| true));
-        let mut signal = vec![walls(&curve, &tangent, &scan, &scan.flat)];
-        if let Some(t) = &t { signal.push(walls(&curve, &tangent, t, &scan.flat)); }
+        let mut signal = vec![walls(&curve, &tangent, &scan, &scan.flat, SEG_ROOT_DEPTH)];
+        if let Some(t) = &t { signal.push(walls(&curve, &tangent, t, &scan.flat, SEG_ROOT_DEPTH)); }
         let m = (0..n).min_by(|a, b| { let v = |i: &usize| curve[*i].x.abs() + if curve[*i].y < 0.0 { 1000.0 } else { 0.0 }; v(a).total_cmp(&v(b)) }).unwrap();
         let found = contacts(&s, &signal, s[m]);
         let front: Vec<f64> = scan.flat.iter().filter(|(q, _)| q.x.abs() < SEG_MIDLINE_BAND && q.y > 0.0).map(|x| x.0.y).collect();

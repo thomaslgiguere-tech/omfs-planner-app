@@ -100,6 +100,9 @@ Les points à confirmer sont dans `journal.md`.
 | Méga Boolean | Remplacé | 4 | La recette fait l'ordre toute seule | à essayer |
 | Texte gravé ou en relief | Identique | 4 | `text_labels.py` | à essayer |
 | Base de modèle | Identique | 4 | `model_base.py` | à essayer |
+| Couper un modèle du haut en segments : traits proposés ou libres, vus de dessus, segments fermés | Identique | 4 | Demande du chirurgien (2026-12-30) ; mini OMFS Planner pour DO 0.2.0, `segments.py` ; parité dans `essais/parite_segments` ; journal, section U | à essayer |
+| Exporter tous les modèles et segments d'un coup, chaque fichier relu | Identique | 4 | Même demande ; `export.py` du mini planner ; journal, section U | à essayer |
+| Utiliser un STL déposé comme empreinte, haut ou bas au choix, taille inhabituelle signalée | Simplifié | 4 | Même demande ; `scans.py` du mini planner | à essayer |
 | Contrôle de l'occlusion avec le STL « bite » | Identique | 4 | `model_base.py` | à essayer sur un vrai bite |
 | Fusion dents + os | Identique | 4 | `tooth_bone.py` | à essayer |
 | Cylindres ajustables | Identique | 4 | `cylinders.py` ; formes du Mode création (cylindre, bloc, sphère), dimensions tapées | à essayer |

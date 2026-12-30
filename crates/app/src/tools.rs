@@ -23,6 +23,8 @@ pub enum Tool {
     Piece,
     /// Cuts between the teeth, chosen on their lines.
     Cuts,
+    /// Cuts of a printed model (its scan), chosen or placed freely from above.
+    Saw(Id),
     /// How far the splint covers the teeth; the cap's line; holes for the wire.
     Cover,
     Curve,
@@ -109,7 +111,7 @@ pub fn aim_for(app: &App, s: &Spot, p: Vec2) -> Option<Hit> {
 
 pub fn click(app: &mut App, h: Hit) {
     match app.tool.clone() {
-        Tool::None | Tool::Cuts | Tool::Form(_) | Tool::Wrap(_) | Tool::Divide(_) => {}
+        Tool::None | Tool::Cuts | Tool::Saw(_) | Tool::Form(_) | Tool::Wrap(_) | Tool::Divide(_) => {}
         Tool::Match => { app.now("Point d'alignement", |c| plan::swap::click(c, h.at)); }
         Tool::With => crate::studio::add_with(app, h.object),
         Tool::Strap(_) => crate::straps::click(app, h),
@@ -201,6 +203,7 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Text(_, None) => "Texte : cliquez où il commence   ·   Échap : terminer".into(),
         Tool::Text(_, Some(_)) => "Texte : cliquez où il finit   ·   Retour : reprendre".into(),
         Tool::Cuts => "Cliquez les traits à faire entre les dents (orange : choisi)   ·   Entrée ou Échap : terminer".into(),
+        Tool::Saw(_) => crate::pieces::prompt(app),
         Tool::Spring(key) => { let first = occlusion::starts(c, key); let t = match (key.as_str(), first) { ("ML", true) => "entre les deux centrales du haut", ("ML", false) => "entre les deux centrales du bas", ("CR" | "CL", true) => "la pointe de la canine du haut", ("CR" | "CL", false) => "l'embrasure canine-prémolaire du bas", ("R6", true) => "la cuspide mésio-vestibulaire de la 16", ("R6", false) => "la fosse mésio-buccale de la 46", ("L6", true) => "la cuspide mésio-vestibulaire de la 26", ("L6", false) => "la fosse mésio-buccale de la 36", (_, true) => "un point de l'arcade du haut", _ => "le point du bas qu'il doit rejoindre" }; format!("{} : cliquez {t}   ·   Échap : terminer", occlusion::label(key)) }
         Tool::Landmark(id) => format!("{} — {}\nCliquez sur la surface, ou dans une coupe à gauche (molette : défiler)   ·   Échap : terminer", landmarks::name(id), landmarks::kind(id)?.help),
         Tool::Measure(None) => "Mesurer : cliquez le premier point   ·   Échap : terminer".into(),

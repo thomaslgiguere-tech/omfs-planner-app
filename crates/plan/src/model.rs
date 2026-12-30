@@ -17,10 +17,14 @@ record! {
         pub height: f64 = MODEL_HEIGHT, pub fringe: f64 = MODEL_FRINGE, pub outline: usize = MODEL_OUTLINE_SMOOTH,
         pub band: f64 = MODEL_TEETH_BAND, pub radius: f64 = MODEL_TEETH_RADIUS,
         pub palate: bool = true, pub bar: bool = true, pub bar_diameter: f64 = MODEL_BAR_DIAMETER, pub flip: bool = false,
+        /// The surgeon's own answer: the upper arch, or the lower one. None: said by the name.
+        pub upper: Option<bool> = None,
         /// Towards the teeth, in the model's own coordinates; and what the last build found.
         pub up: DVec3 = DVec3::Z,
         pub kept: usize = 0, pub removed: usize = 0, pub patched: usize = 0, pub protected: usize = 0, pub lost: usize = 0, pub lost_edge: usize = 0,
         pub full: bool = false, pub no_palate: bool = false, pub barred: bool = false, pub joined: bool = false, pub done_height: f64 = 0.0,
+        /// The cuts of its segments.
+        pub cuts: Vec<crate::pieces::Mark> = vec![],
         /// Why the last build failed: the model shown is that of the settings before.
         pub error: String = String::new(),
     }
@@ -66,21 +70,50 @@ pub fn of(case: &Case, scan: Id) -> Dental {
 }
 fn put(case: &mut Case, d: Dental) { match case.model.made.iter_mut().find(|x| x.scan == d.scan) { Some(x) => *x = d, None => case.model.made.push(d) } }
 
-pub fn make(case: &mut Case, scan: Id, p: &Progress) -> Result<String, String> {
-    let mut d = of(case, scan);
-    p.say("Fermeture du scan en modèle");
+/// The upper arch (true) or the lower one, once it is known.
+pub fn side(case: &Case, scan: Id) -> Option<bool> {
+    let name = &case.get(scan)?.name;
+    of(case, scan).upper.or_else(|| {
+        let is = |l: [Option<Id>; 2], by: fn(&str) -> bool| l.contains(&Some(scan)) || by(name);
+        if is([case.model.upper, case.occlusion.upper], ortho::is_upper) { Some(true) } else { is([case.model.lower, case.occlusion.lower], ortho::is_lower).then_some(false) }
+    })
+}
+/// An object of the scene becomes a scan to close, whatever its file was called.
+pub fn adopt(case: &mut Case, id: Id) -> Result<String, String> {
+    let o = case.get_mut(id).ok_or("Objet introuvable")?;
+    if kernel::repair::is_closed(&o.mesh.tris) { return Err(format!("« {} » est déjà fermé : ce n'est pas une empreinte", o.name)); }
+    if !matches!(o.role, Role::Other | Role::Part) { return Err(format!("« {} » a déjà un autre rôle", o.name)); }
+    (o.role, o.color, o.visible) = (Role::Scan, Role::Scan.color(), true);
+    let t = format!("« {} » : utilisé comme empreinte", o.name);
+    case.model.scan = Some(id);
+    Ok(t)
+}
+/// Objects that may be scans nobody recognised by their names.
+pub fn unknown(case: &Case) -> Vec<Id> { case.objects.iter().filter(|o| matches!(o.role, Role::Other | Role::Part) && o.visible && !o.locked && o.part.is_none() && o.made_by.is_empty() && !o.mesh.is_empty()).map(|o| o.id).collect() }
+
+/// The closed surface, with or without its bar.
+pub fn build(case: &Case, scan: Id, bar: bool) -> Result<(Mesh, base::Report, DVec3), String> {
+    let d = of(case, scan);
     let o = case.get(scan).filter(|o| o.role == Role::Scan || !kernel::repair::is_closed(&o.mesh.tris)).ok_or("Choisissez d'abord une surface ouverte (un scan d'arcade)")?;
     let known = case.frame.map(|_| o.pose.inverse().transform_vector3(case.axes()[2]).normalize());
     let up = base::occlusal(&o.mesh, known) * if d.flip { -1.0 } else { 1.0 };
-    let upper = [case.model.upper, case.occlusion.upper].contains(&Some(scan)) || ortho::is_upper(&o.name);
-    let lower = !upper && ([case.model.lower, case.occlusion.lower].contains(&Some(scan)) || ortho::is_lower(&o.name));
+    let side = side(case, scan);
+    let (upper, lower) = (side == Some(true), side == Some(false));
     let rules = base::Rules {
         height: d.height, fringe: d.fringe, teeth_band: d.band, teeth_radius: d.radius, outline_smooth: d.outline, scrap: MODEL_SCRAP_FRACTION,
-        bar: d.bar.then_some(d.bar_diameter), palate: d.palate || lower, upper, lower, min_wall: MODEL_MIN_WALL, spread: MODEL_OCCLUSAL_SPREAD,
+        bar: (bar && d.bar).then_some(d.bar_diameter), palate: d.palate || lower, upper, lower, min_wall: MODEL_MIN_WALL, spread: MODEL_OCCLUSAL_SPREAD,
         smooth_max: MODEL_OUTLINE_SMOOTH_MAX, pinch: MODEL_PINCH_MAX, under_palate: MODEL_UNDER_PALATE, palate_margin: MODEL_PALATE_MARGIN,
         bar_inset: MODEL_BAR_INSET, bar_max_inset: MODEL_BAR_MAX_INSET, reattach: MODEL_REATTACH_RINGS,
     };
-    let (mesh, r) = match base::build(&o.mesh, up, &rules) { Ok(x) => x, Err(e) => { d.error = e.clone(); if d.id.is_some() { put(case, d); return Ok(format!("Modèle pas à jour : {e}")); } return Err(e); } };
+    base::build(&o.mesh, up, &rules).map(|(m, r)| (m, r, up))
+}
+
+pub fn make(case: &mut Case, scan: Id, p: &Progress) -> Result<String, String> {
+    let mut d = of(case, scan);
+    if !crate::pieces::segments_of(case, scan).is_empty() { return Err("Annulez d'abord la séparation en segments".into()); }
+    p.say("Fermeture du scan en modèle");
+    let o = case.get(scan).ok_or("Choisissez d'abord une surface ouverte (un scan d'arcade)")?;
+    let (mesh, r, up) = match build(case, scan, true) { Ok(x) => x, Err(e) => { d.error = e.clone(); if d.id.is_some() { put(case, d); return Ok(format!("Modèle pas à jour : {e}")); } return Err(e); } };
     p.check()?;
     let (pose, name) = (o.pose, format!("Modèle {}", o.name));
     (d.up, d.kept, d.removed, d.patched, d.protected, d.lost, d.lost_edge) = (up, r.kept, r.removed, r.patched, r.protected, r.lost, r.lost_edge);
@@ -102,7 +135,9 @@ pub fn moved(case: &Case, d: &Dental) -> bool { match (case.get(d.scan), case.at
 // --- Pins between two models
 
 pub fn pin_models(case: &Case) -> (Option<Id>, Option<Id>) {
-    let by = |f: fn(&str) -> bool| case.of_role(Role::Model).find(|o| f(&o.name) && !is_bite(&o.name)).map(|o| o.id);
+    let whole = |o: &&Object| o.made_by != crate::pieces::MAKER && !is_bite(&o.name);
+    let made = |up: bool| case.model.made.iter().filter(|d| side(case, d.scan) == Some(up)).find_map(|d| case.at(d.id)).map(|o| o.id);
+    let by = |f: fn(&str) -> bool| made(f("haut")).or_else(|| case.of_role(Role::Model).filter(whole).find(|o| f(&o.name)).map(|o| o.id));
     (case.at(case.model.pin_lower).map(|o| o.id).or_else(|| by(ortho::is_lower)), case.at(case.model.pin_upper).map(|o| o.id).or_else(|| by(ortho::is_upper)))
 }
 /// Base plane of a model where it is: (a point of it, direction to the teeth).

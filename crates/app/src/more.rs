@@ -19,6 +19,7 @@ pub struct Ui {
     pub strap: crate::straps::Ui,
     pub wrap: crate::wraps::Ui,
     pub swap: crate::swaps::Ui,
+    pub pieces: crate::pieces::Ui,
     pub thick: crate::thick::Ui,
     pub begin: crate::begin::Ui,
     pub print: crate::print::Ui,
@@ -42,6 +43,7 @@ pub fn decor(app: &App, d: &mut Decor) {
     crate::wraps::decor(app, d);
     crate::swaps::decor(app, d);
     crate::models::decor(app, d);
+    crate::pieces::decor(app, d);
     let case = app.case();
     if app.active == Section::Registration {
         for r in &case.registrations {
