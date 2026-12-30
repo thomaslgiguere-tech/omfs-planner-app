@@ -187,6 +187,7 @@ pub static ALL: &[Command] = commands! {
     "take_back" "Reprendre une pièce unie" "object, step" |c, _, a| { let id = a.object(c, "object")?; crate::studio::take_back(c, id, a.num("step")? as u32)?; Ok(String::new()) };
     "melt" "Fondre les étapes dans la pièce" "object" |c, _, a| { let id = a.object(c, "object")?; crate::studio::melt(c, id) };
     "form" "Ajouter une forme" "kind (Cylinder, Block, Ball), at, normal" |c, _, a| { crate::studio::add_form(c, a.get("kind")?, a.point("at")?, a.point("normal")?); Ok(String::new()) };
+    "form_edge" "Arrondi des bords" "object (cylindre ou bloc), edge (mm)" |c, _, a| { let id = a.object(c, "object")?; crate::studio::soften(c, id, a.num("edge")?).map(|_| String::new()) };
     "strap" "Sangle" "object (la pièce : nouvelle sangle ; une sangle : la modifier), points [[x,y,z], …], closed, round, width, thickness, edge (mm)" |c, _, a| {
         let id = a.object(c, "object")?;
         let points = a.0.get("points").list().iter().map(DVec3::load).collect::<Result<Vec<_>, _>>()?;

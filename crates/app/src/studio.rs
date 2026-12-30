@@ -194,6 +194,7 @@ fn sizes(app: &mut App, ui: &mut Panel, id: Id) {
     ui.label(RichText::new(app.case().get(id).map_or(String::new(), |o| o.name.clone())).strong());
     let l: &[&str] = match k { Shaped::Cylinder => &["Diamètre", "Longueur"], Shaped::Block => &["Largeur", "Profondeur", "Hauteur"], Shaped::Ball => &["Diamètre"] };
     ui.push_id(("forme", id), |ui| for (i, name) in l.iter().enumerate() { app.number(ui, name, fine(0.1, 300.0), move |c: &Case| studio::form(c, id).map_or(0.0, |f| f.size[i]), move |c, v| { let _ = studio::resize(c, id, i, v); }); });
+    if k != Shaped::Ball { let least = studio::form(app.case(), id).map_or(0.0, |f| if k == Shaped::Block { f.size.min_element() } else { f.size.x.min(f.size.y) }); ui.push_id(("arrondi", id), |ui| app.number(ui, "Arrondi des bords", fine(0.0, least / 2.0), move |c: &Case| studio::form(c, id).map_or(0.0, |f| f.edge), move |c, v| { let _ = studio::soften(c, id, v); })); }
 }
 
 fn clean(app: &mut App, ui: &mut Panel, id: Id) {

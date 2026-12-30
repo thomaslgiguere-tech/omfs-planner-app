@@ -19,7 +19,7 @@ choices! {
 choices! { pub enum Shaped { Cylinder = "Cylindre", Block = "Bloc", Ball = "Sphère" } }
 record! {
     /// A simple shape whose sizes can still be typed. Cylinder: diameter, length. Ball: diameter.
-    pub struct Form { pub object: Id = 0, pub kind: Shaped = Shaped::Cylinder, pub size: DVec3 = DVec3::ONE }
+    pub struct Form { pub object: Id = 0, pub kind: Shaped = Shaped::Cylinder, pub size: DVec3 = DVec3::ONE, /** mm, its edges. */ pub edge: f64 = 0.0 }
 }
 record! {
     pub struct Studio {
@@ -206,8 +206,10 @@ pub fn other_half(case: &mut Case, id: Id, n: u32) -> Result<Id, String> {
 
 // --- Simple shapes
 
-fn drawn(kind: Shaped, s: DVec3) -> Mesh {
+fn drawn(kind: Shaped, s: DVec3, edge: f64) -> Mesh {
     match kind {
+        Shaped::Cylinder if edge > 0.0 => shapes::rounded_cylinder(s.x / 2.0, s.y, edge, 96),
+        Shaped::Block if edge > 0.0 => shapes::rounded_box(s, edge),
         Shaped::Cylinder => shapes::cone(-DVec3::Z * s.y / 2.0, DVec3::Z * s.y / 2.0, s.x / 2.0, s.x / 2.0, 96),
         Shaped::Block => shapes::slab(DVec3::ZERO, [DVec3::X, DVec3::Y, DVec3::Z], s),
         Shaped::Ball => shapes::sphere(kernel::glam::Vec3::ZERO, s.x as f32 / 2.0, 24),
@@ -222,26 +224,28 @@ pub fn place(at: DVec3, normal: DVec3) -> DAffine3 {
     let (u, v) = shapes::upright(n);
     DAffine3::from_mat3_translation(DMat3::from_cols(u, v, n), at)
 }
-pub fn preview(kind: Shaped, at: DVec3, normal: DVec3) -> Mesh { drawn(kind, usual(kind)).moved(&place(at, normal)) }
+pub fn preview(kind: Shaped, at: DVec3, normal: DVec3) -> Mesh { drawn(kind, usual(kind), 0.0).moved(&place(at, normal)) }
 
 pub fn add_form(case: &mut Case, kind: Shaped, at: DVec3, normal: DVec3) -> Id { shaped(case, kind.label(), kind, usual(kind), place(at, normal)) }
 fn shaped(case: &mut Case, name: &str, kind: Shaped, size: DVec3, pose: DAffine3) -> Id {
-    let o = case.add(name, Role::Other, drawn(kind, size));
+    let o = case.add(name, Role::Other, drawn(kind, size, 0.0));
     (o.pose, o.color) = (pose, [0.55, 0.70, 0.95, 1.0]);
     let id = o.id;
-    case.studio.forms.push(Form { object: id, kind, size });
+    case.studio.forms.push(Form { object: id, kind, size, edge: 0.0 });
     case.guide.target = Some(id);
     id
 }
 /// Its sizes, as long as nothing else changed its shape.
 pub fn form(case: &Case, id: Id) -> Option<&Form> {
     let f = case.studio.forms.iter().find(|f| f.object == id)?;
-    (parts::base(case.get(id)?).verts == drawn(f.kind, f.size).verts).then_some(f)
+    (parts::base(case.get(id)?).verts == drawn(f.kind, f.size, f.edge).verts).then_some(f)
 }
-pub fn resize(case: &mut Case, id: Id, axis: usize, to: f64) -> Result<(), String> {
+pub fn resize(case: &mut Case, id: Id, axis: usize, to: f64) -> Result<(), String> { reshape(case, id, |f| f.size[axis] = to.max(0.1)) }
+pub fn soften(case: &mut Case, id: Id, edge: f64) -> Result<(), String> { reshape(case, id, |f| f.edge = edge.max(0.0)) }
+fn reshape(case: &mut Case, id: Id, change: impl FnOnce(&mut Form)) -> Result<(), String> {
     let Some(mut f) = form(case, id).cloned() else { return Err("Cette forme a été modifiée : ses dimensions ne se tapent plus".into()) };
-    f.size[axis] = to.max(0.1);
-    let m = drawn(f.kind, f.size);
+    change(&mut f);
+    let m = drawn(f.kind, f.size, f.edge);
     *case.studio.forms.iter_mut().find(|x| x.object == id).unwrap() = f;
     parts::set_base(case, id, m)
 }
@@ -603,6 +607,12 @@ mod tests {
         assert!((volume(&c, id) / (16.0 * std::f64::consts::PI * 20.0) - 1.0).abs() < 0.002);
         let r = crate::file::from_bytes(&crate::file::to_bytes(&c, &Default::default()).unwrap()).unwrap();
         assert_eq!(form(&r, id).unwrap().size.x, 8.0);
+        // Its edges rounded: a little less of it, the same sizes; none: exactly as before.
+        let (m, v) = (c.get(id).unwrap().mesh.clone(), volume(&c, id));
+        soften(&mut c, id, 1.5).unwrap();
+        assert!(whole(&c, id) && volume(&c, id) < v - 5.0 && volume(&c, id) > v * 0.95 && c.get(id).unwrap().mesh.max == m.max && form(&c, id).unwrap().edge == 1.5);
+        soften(&mut c, id, 0.0).unwrap();
+        assert!(c.get(id).unwrap().mesh.verts == m.verts);
         let m = parts::base(c.get(id).unwrap()).clone();
         parts::set_base(&mut c, id, topology::halve(&m, 0.0, 1, |_, _| true)).unwrap();
         assert!(form(&c, id).is_none() && resize(&mut c, id, 0, 3.0).is_err());

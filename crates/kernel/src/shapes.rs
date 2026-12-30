@@ -69,6 +69,52 @@ pub fn slab(center: DVec3, axes: [DVec3; 3], size: DVec3) -> Mesh {
     Mesh::new(q, t)
 }
 
+/// The profile of a rounded edge: from 0 to a quarter turn.
+const ROUND: usize = 12;
+/// A cylinder along Z around the origin, its two rims rounded by `edge`.
+pub fn rounded_cylinder(radius: f64, length: f64, edge: f64, sides: usize) -> Mesh {
+    let e = edge.min(radius * 0.999).min(length / 2.0 * 0.999);
+    let turn = |k: usize| (k as f64 / ROUND as f64 * std::f64::consts::FRAC_PI_2).sin_cos();
+    let up = (0..=ROUND).map(|k| { let (s, c) = turn(k); (radius - e + e * s, length / 2.0 - e + e * c) });
+    let down = (0..=ROUND).map(|k| { let (s, c) = turn(k); (radius - e + e * c, -length / 2.0 + e - e * s) });
+    let rings: Vec<(f64, f64)> = up.chain(down).collect();
+    let mut v: Vec<Vec3> = rings.iter().flat_map(|(r, z)| (0..sides).map(move |k| { let a = k as f64 / sides as f64 * std::f64::consts::TAU; DVec3::new(r * a.cos(), r * a.sin(), *z).as_vec3() })).collect();
+    let at = |i: usize, k: usize| (i * sides + k % sides) as u32;
+    let mut t: Vec<[u32; 3]> = (0..rings.len() - 1).flat_map(|i| (0..sides).flat_map(move |k| [[at(i, k), at(i + 1, k), at(i + 1, k + 1)], [at(i, k), at(i + 1, k + 1), at(i, k + 1)]])).collect();
+    let n = v.len() as u32;
+    v.extend([Vec3::Z * (length / 2.0) as f32, Vec3::NEG_Z * (length / 2.0) as f32]);
+    for k in 0..sides { t.extend([[n, at(0, k), at(0, k + 1)], [n + 1, at(rings.len() - 1, k + 1), at(rings.len() - 1, k)]]); }
+    Mesh::new(v, t)
+}
+
+/// A box around the origin, its edges and corners rounded by `edge`.
+pub fn rounded_box(size: DVec3, edge: f64) -> Mesh {
+    let half = size / 2.0;
+    let e = edge.min(half.min_element() * 0.999);
+    // Each face goes from one corner to the other: a quarter of a ball at both ends, flat between them.
+    let steps: Vec<(f64, f64)> = [-1.0, 1.0].into_iter().flat_map(|s: f64| (0..=ROUND / 2).map(move |k| { let k = k as f64 / (ROUND / 2) as f64; (s, if s < 0.0 { k - 1.0 } else { k }) })).collect();
+    let n = steps.len();
+    let (mut v, mut t) = (vec![], vec![]);
+    for axis in 0..3 { for side in [-1.0, 1.0] {
+        let from = v.len() as u32;
+        for (sj, j) in &steps { for (si, i) in &steps {
+            let mut to = DVec3::ZERO;
+            // Equal angles along the edge, not equal lengths.
+            (to[axis], to[(axis + 1) % 3], to[(axis + 2) % 3]) = (side, (i * std::f64::consts::FRAC_PI_4).tan(), (j * std::f64::consts::FRAC_PI_4).tan());
+            let mut corner = DVec3::ZERO;
+            (corner[axis], corner[(axis + 1) % 3], corner[(axis + 2) % 3]) = (side, *si, *sj);
+            v.push((corner * (half - e) + to.normalize() * e).as_vec3());
+        } }
+        for j in 0..n - 1 { for i in 0..n - 1 {
+            let p = |i: usize, j: usize| from + (j * n + i) as u32;
+            let (a, b, c, d) = (p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1));
+            if side > 0.0 { t.extend([[a, b, c], [a, c, d]]); } else { t.extend([[a, c, b], [a, d, c]]); }
+        } }
+    } }
+    let (v, t) = crate::mesh::weld(&v, &t);
+    Mesh::new(v, t)
+}
+
 /// Closed solid between two outlines, both counter-clockwise seen from `top`'s side. Quadrilateral walls.
 pub fn prism(top: &[DVec3], bottom: &[DVec3]) -> Mesh {
     let n = top.len() as u32;
@@ -118,6 +164,22 @@ mod tests {
             (cone(DVec3::ZERO, DVec3::X * 9.0, 2.0, 1.0, 96), std::f64::consts::PI * 9.0 / 3.0 * 7.0), (cylinder(Vec3::ZERO, Vec3::Y, 2.0, 5.0), 20.0 * std::f64::consts::PI)] {
             assert!(open_edges(&m.tris).is_empty());
             assert!((m.volume() / v - 1.0).abs() < 3e-3, "{} {v}", m.volume());
+        }
+        // Rounded: what the edges lose, and never past the sizes asked.
+        use std::f64::consts::PI;
+        for e in [0.5, 2.0, 50.0] {
+            let m = rounded_box(DVec3::new(20.0, 12.0, 8.0), e);
+            let r = e.min(3.996);
+            let (a, b, c) = (20.0 - 2.0 * r, 12.0 - 2.0 * r, 8.0 - 2.0 * r);
+            let v = a * b * c + 2.0 * r * (a * b + b * c + a * c) + PI * r * r * (a + b + c) + 4.0 / 3.0 * PI * r.powi(3);
+            assert!(open_edges(&m.tris).is_empty() && (m.volume() / v - 1.0).abs() < 6e-3, "{e}: {} {v}", m.volume());
+            assert!((m.max - Vec3::new(10.0, 6.0, 4.0)).length() < 1e-4 && (m.min + m.max).length() < 1e-4);
+            let m = rounded_cylinder(5.0, 12.0, e, 96);
+            let r = e.min(4.995);
+            // Straight part, then the two ends: a disc growing by a quarter circle.
+            let v = PI * 25.0 * (12.0 - 2.0 * r) + 2.0 * PI * ((5.0 - r).powi(2) * r + (5.0 - r) * PI * r * r / 2.0 + 2.0 / 3.0 * r.powi(3));
+            assert!(open_edges(&m.tris).is_empty() && (m.volume() / v - 1.0).abs() < 4e-3, "{e}: {} {v}", m.volume());
+            assert!(crate::crossing::count(&m) == 0 && crate::crossing::count(&rounded_box(DVec3::splat(9.0), e)) == 0);
         }
         let t = tube(&path, |_| 1.5, 24);
         assert!(open_edges(&t.tris).is_empty() && t.volume() > 0.0);
