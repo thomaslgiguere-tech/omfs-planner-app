@@ -54,13 +54,27 @@ pub fn steps(o: &Object) -> &[Step] { o.part.as_ref().map_or(&[], |p| &p.steps) 
 /// The shape before anything is added or taken.
 pub fn base(o: &Object) -> &Shape { o.part.as_ref().map_or(&o.mesh, |p| &p.base) }
 
-fn done(from: Solid, l: &mut [Step], kinds: &[Kind], surface: &Option<Mesh>) -> Result<Solid, String> {
-    let mut s = from;
+/// What is added, without the bone. A tube driven deep comes out in the marrow or behind the bone: only what holds
+/// to the part stays (or, off the part, the biggest piece).
+fn outside(tool: Solid, bone: &Solid, part: &Solid) -> Result<Solid, String> {
+    let left = tool.apply(Do::Difference, bone)?;
+    let l = left.pieces();
+    if l.len() < 2 { return Ok(left); }
+    let mut held = vec![];
+    for p in &l { if p.apply(Do::Intersection, part)?.volume() > 1e-6 { held.push(p.clone()); } }
+    if held.is_empty() { held.extend(l.into_iter().max_by(|a, b| a.volume().total_cmp(&b.volume()))); }
+    Ok(Solid::union_all(&held))
+}
+
+/// `clear`: the patient's bone, which nothing added may enter; the fitting face stays as it was taken.
+fn done(from: Solid, l: &mut [Step], kinds: &[Kind], surface: &Option<Mesh>, clear: Option<&Solid>) -> Result<Solid, String> {
+    let mut s = from.clone();
     for k in kinds {
         for x in l.iter_mut().filter(|x| x.kind == *k && x.on) {
             if let (Some(t), Some(m)) = (&x.text, surface) { x.mesh = text::cutter(m, t).map_err(|e| format!("{} : {e}", x.name))?.mesh.into(); }
             let before = s.volume();
             let tool = solid::solid(&x.mesh, &DAffine3::IDENTITY).map_err(|e| format!("{} : {e}", x.name))?;
+            let tool = match clear { Some(c) if x.add => outside(tool, c, &from).map_err(|e| format!("{} : {e}", x.name))?, _ => tool };
             s = s.apply(if x.add { Do::Union } else { Do::Difference }, &tool).map_err(|e| format!("{} : {e}", x.name))?;
             x.effect = s.volume() - before;
         }
@@ -69,13 +83,15 @@ fn done(from: Solid, l: &mut [Step], kinds: &[Kind], surface: &Option<Mesh>) -> 
 }
 
 /// The part made again from its start and its steps.
-pub fn made(part: &Part) -> Result<(Shape, Vec<Step>), String> {
+pub fn made(part: &Part, clear: Option<&Shape>) -> Result<(Shape, Vec<Step>), String> {
     let mut l = part.steps.clone();
     if !l.iter().any(|s| s.on) { return Ok((part.base.clone(), l)); }
-    let s = done(solid::solid(&part.base, &DAffine3::IDENTITY)?, &mut l, &[Kind::Plane, Kind::Join], &None)?;
+    let clear = clear.filter(|_| l.iter().any(|s| s.on && s.add)).map(|m| solid::solid(m, &DAffine3::IDENTITY)).transpose()?;
+    let clear = clear.as_ref();
+    let s = done(solid::solid(&part.base, &DAffine3::IDENTITY)?, &mut l, &[Kind::Plane, Kind::Join], &None, clear)?;
     // The letters lie on the part as it is before them.
     let surface = l.iter().any(|x| x.on && x.kind == Kind::Text).then(|| s.mesh());
-    let s = done(s, &mut l, &[Kind::Text, Kind::Cut, Kind::Edge, Kind::Hole], &surface)?;
+    let s = done(s, &mut l, &[Kind::Text, Kind::Cut, Kind::Edge, Kind::Hole], &surface, clear)?;
     if s.volume() < 1e-6 { return Err("il ne resterait rien de la pièce".into()); }
     let mesh = s.finish()?.mesh;
     Ok((swept(&mesh).unwrap_or(mesh).into(), l))
@@ -93,9 +109,10 @@ fn swept(m: &Mesh) -> Option<Mesh> {
 }
 
 pub fn refresh(case: &mut Case, id: Id) -> Result<(), String> {
+    let clear = crate::guide::clear(case, id).cloned();
     let Some(o) = case.get_mut(id) else { return Err("Pièce introuvable".into()) };
     if let Some(p) = &mut o.part {
-        let (mesh, l) = made(p)?;
+        let (mesh, l) = made(p, clear.as_ref())?;
         p.steps = l;
         o.mesh = mesh;
     }
@@ -184,7 +201,7 @@ pub fn check(o: &Object, p: &Progress) -> Result<Check, String> {
     let mut texts = vec![];
     if let Some(part) = &o.part && part.steps.iter().any(|s| s.on && s.kind == Kind::Text) {
         let mut l = part.steps.clone();
-        let surface = done(solid::solid(&part.base, &DAffine3::IDENTITY)?, &mut l, &[Kind::Plane, Kind::Join], &None)?.mesh();
+        let surface = done(solid::solid(&part.base, &DAffine3::IDENTITY)?, &mut l, &[Kind::Plane, Kind::Join], &None, None)?.mesh();
         for s in part.steps.iter().filter(|s| s.on) {
             if let Some(t) = &s.text { let c = text::cutter(&surface, t)?; texts.push(TextCheck { name: s.name.clone(), letters: c.letters, wall: text::wall_under(&surface, t, &c), missed: c.missed }); }
         }

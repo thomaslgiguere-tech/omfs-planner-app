@@ -7,6 +7,7 @@ use crate::parts::{self, Kind, Step};
 use crate::pins;
 use crate::{choices, genio, movement, record};
 use kernel::glam::{DAffine3, DVec3, Vec3};
+use kernel::solid::{self, Op};
 use kernel::{Mesh, Progress, shapes, topology};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -20,6 +21,10 @@ choices! { pub enum Use { Fixation = "Trou de fixation", Irrigation = "Trou d'ir
 record! {
     /// A guide as extracted: the surface painted on the bone, and how it was thickened.
     pub struct Shell { pub part: Id = 0, pub sheet: Shape = Shape::default(), pub gap: f64 = GUIDE_CLEARANCE, pub thickness: f64 = GUIDE_THICKNESS, pub smooth: usize = GUIDE_SMOOTH, pub sculpted: bool = false }
+}
+record! {
+    /// The bone a guide was taken from, around it (the part's coordinates), and the same grown by the clearance: nothing joined to the guide enters it.
+    pub struct Fit { pub part: Id = 0, pub bone: Shape = Shape::default(), pub gap: f64 = -1.0, pub clear: Shape = Shape::default() }
 }
 record! { pub struct Screw { pub object: Id = 0, pub a: DVec3 = DVec3::ZERO, pub b: DVec3 = DVec3::ZERO } }
 record! {
@@ -60,6 +65,7 @@ record! {
         pub cell: f64 = GUIDE_REMESH_VOXEL,
         pub sharp: f64 = SCULPT_SHARP_ANGLE,
         pub shells: Vec<Shell> = vec![],
+        pub fits: Vec<Fit> = vec![],
         pub screw: f64 = SCREW_DIAMETER,
         /// The diameter the screws are drawn with.
         pub drawn: f64 = SCREW_DIAMETER,
@@ -81,7 +87,7 @@ record! {
     }
 }
 impl Workshop {
-    pub fn shapes(&self) -> Vec<&Shape> { self.shells.iter().map(|s| &s.sheet).collect() }
+    pub fn shapes(&self) -> Vec<&Shape> { self.shells.iter().map(|s| &s.sheet).chain(self.fits.iter().flat_map(|f| [&f.bone, &f.clear])).collect() }
     pub fn number(&mut self) -> u32 { self.next += 1; self.next - 1 }
 }
 
@@ -89,6 +95,7 @@ impl Workshop {
 pub fn forget(case: &mut Case, id: Id) {
     let g = &mut case.guide;
     g.shells.retain(|x| x.part != id);
+    g.fits.retain(|x| x.part != id);
     g.screws.retain(|x| x.object != id);
     g.sleeves.retain(|x| x.part != id && x.screw != id);
     g.holes.retain(|x| x.part != id);
@@ -243,6 +250,8 @@ pub fn patch(case: &mut Case, id: Id, how: Patch) -> Result<String, String> {
             let (name, role, pose, color) = (format!("{} (partie)", o.name), o.role, o.pose, o.color);
             let n = case.add(&name, role, a);
             (n.pose, n.color) = (pose, color);
+            let n = n.id;
+            if let Some(f) = case.guide.fits.iter().find(|f| f.part == id).cloned() { case.guide.fits.push(Fit { part: n, ..f }); }
             b
         }
     };
@@ -277,6 +286,39 @@ pub fn intrados(case: &Case, id: Id) -> Option<Zones> {
     }
     if let Some(s) = shell(case, id) { let n = s.sheet.verts.len(); if z.len() == 2 * n { z[..n].fill(1.0); } }
     z.iter().any(|x| *x > 0.0).then(|| Zones(Arc::new(z)))
+}
+
+/// What nothing joined to this part may enter.
+pub fn clear(case: &Case, id: Id) -> Option<&Shape> { case.guide.fits.iter().find(|f| f.part == id).map(|f| &f.clear).filter(|m| !m.is_empty()) }
+
+/// The bone around the shell, solid (marrow included).
+fn around(sheet: &Mesh, bone: &Mesh) -> Result<Mesh, String> {
+    let (lo, hi) = (sheet.min.as_dvec3() - GUIDE_FIT_REACH, sheet.max.as_dvec3() + GUIDE_FIT_REACH);
+    let near = shapes::slab((lo + hi) / 2.0, [DVec3::X, DVec3::Y, DVec3::Z], hi - lo);
+    Ok(solid::sound(bone, 1.0)?.apply(Op::Intersection, &solid::solid(&near, &DAffine3::IDENTITY)?)?.mesh())
+}
+/// Every face moved out by at least `by`, on sharp edges as well.
+fn grown(m: &Mesh, by: f32) -> Mesh {
+    let normals = m.normals();
+    let mut least = vec![1.0f32; m.verts.len()];
+    for (t, i) in m.tris.iter().enumerate() { let n = m.face_normal(t as u32); if n != Vec3::ZERO { for i in i { let l = &mut least[*i as usize]; *l = l.min(normals[*i as usize].dot(n)); } } }
+    Mesh::new(m.verts.iter().zip(normals).zip(least).map(|((p, n), l)| *p + *n * by / l.max(0.5)).collect(), m.tris.clone())
+}
+/// Every guide knows the bone it fits; the bone is taken once, the clearance follows the guide's.
+fn fit(case: &mut Case) {
+    for s in case.guide.shells.clone() {
+        let k = case.guide.fits.iter().position(|f| f.part == s.part).unwrap_or_else(|| {
+            // Same coordinates as the bone's own: the shell was cut from it.
+            let bone = case.get(s.part).and_then(|o| case.at(o.of)).and_then(|b| around(&s.sheet, &b.mesh).ok()).unwrap_or_else(|| Mesh::new(vec![], vec![]));
+            case.guide.fits.push(Fit { part: s.part, bone: bone.into(), ..Default::default() });
+            case.guide.fits.len() - 1
+        });
+        let f = &mut case.guide.fits[k];
+        if f.gap == s.gap || f.bone.is_empty() { continue; }
+        let by = (s.gap + GUIDE_FIT_MARGIN) as f32;
+        f.clear = grown(&f.bone, by).into();
+        f.gap = s.gap;
+    }
 }
 
 // --- Screws
@@ -529,6 +571,9 @@ fn wanted(case: &Case) -> (Vec<(Id, Step)>, Vec<String>) {
 /// The steps of the parts brought in line with what is asked for. True if a part changed.
 pub fn sync(case: &mut Case) -> bool {
     if case.guide.screw != case.guide.drawn { redraw_screws(case); }
+    let gaps: Vec<f64> = case.guide.fits.iter().map(|f| f.gap).collect();
+    fit(case);
+    let regrown = case.guide.fits.iter().map(|f| f.gap).ne(gaps);
     let (want, mut said) = wanted(case);
     let same = |a: &Step, b: &Step| a.source == b.source && a.kind == b.kind && a.add == b.add && a.name == b.name && a.mesh.verts == b.mesh.verts && a.mesh.tris.len() == b.mesh.tris.len();
     let ids: Vec<Id> = case.objects.iter().map(|o| o.id).collect();
@@ -537,7 +582,7 @@ pub fn sync(case: &mut Case) -> bool {
         let new: Vec<&Step> = want.iter().filter(|w| w.0 == id).map(|w| &w.1).collect();
         let o = case.get(id).unwrap();
         let old: Vec<&Step> = parts::steps(o).iter().filter(|s| s.source.starts_with(OWN)).collect();
-        if new.is_empty() && old.is_empty() || new.len() == old.len() && new.iter().zip(&old).all(|(a, b)| same(a, b)) { continue; }
+        if new.is_empty() && old.is_empty() || !regrown && new.len() == old.len() && new.iter().zip(&old).all(|(a, b)| same(a, b)) { continue; }
         let mut part = o.part.clone().unwrap_or(parts::Part { base: o.mesh.clone(), ..Default::default() });
         let was = part.steps.clone();
         part.steps.retain(|s| !s.source.starts_with(OWN));
@@ -547,7 +592,7 @@ pub fn sync(case: &mut Case) -> bool {
             if let Some(w) = was.iter().find(|w| w.source == s.source) { (s.id, s.on) = (w.id, w.on); if same(w, &s) { s.mesh = w.mesh.clone(); } } else { s.id = part.next; part.next += 1; }
             part.steps.push(s);
         }
-        match parts::made(&part) {
+        match parts::made(&part, clear(case, id)) {
             Ok((mesh, steps)) => { part.steps = steps; let o = case.get_mut(id).unwrap(); (o.mesh, o.part) = (mesh, Some(part)); any = true; }
             Err(e) => said.push(format!("{} : {e}", o.name)),
         }
@@ -657,6 +702,39 @@ mod tests {
         // Deleting the screw takes its sleeve; the start comes back whole.
         e.edit("Retirer", |c| { c.remove(s); set_edge(c, g, None) }).unwrap();
         assert!((closed(&e, g) - v).abs() < 1e-6);
+    }
+
+    #[test]
+    fn nothing_joined_to_a_guide_goes_past_its_fitting_face() {
+        let (mut e, _, g) = guided();
+        e.edit("Vis", |c| add_screw(c, DVec3::new(5.0, -5.0, -75.0), DVec3::new(9.0, 10.0, -73.0))).unwrap();
+        let s = e.case.guide.screws[0].object;
+        // Beside the guide too: the tube overhangs its rim (x = 12 to 14).
+        e.edit("Vis", |c| add_screw(c, DVec3::new(12.0, -5.0, -82.0), DVec3::new(12.0, 10.0, -82.0))).unwrap();
+        let r = e.case.guide.screws[1].object;
+        for k in [s, r] { e.edit("Manchon", |c| add_sleeve(c, g, k, -1.8)).unwrap(); }
+        e.edit("Renfort", |c| { let n = c.guide.number(); c.guide.bars.push(Bar { n, part: g, a: DVec3::new(-10.0, -8.1, -78.0), b: DVec3::new(-4.0, -2.0, -78.0), na: -DVec3::Y, nb: -DVec3::Y, ..Default::default() }); Ok(()) }).unwrap();
+        closed(&e, g);
+        let o = e.case.get(g).unwrap();
+        let (bone, inner) = (&e.case.guide.fits[0].bone, parts::base(o).max.y);
+        // The bone's front is at y = -5: the face stays at the clearance, and nothing is nearer.
+        assert!((o.mesh.max.y - inner).abs() < 1e-4, "{} {inner}", o.mesh.max.y);
+        assert!(o.mesh.verts.iter().all(|p| bone.signed_distance(*p) > 0.0999));
+        // The bores are open all the way, and the tubes are there.
+        let open = |x: f64, z: f64, u: DVec3| o.mesh.crossings(DVec3::new(x, -5.0, z).as_vec3(), u.normalize().as_vec3()).is_empty();
+        assert!(open(5.0, -75.0, DVec3::new(4.0, 15.0, 2.0)) && open(12.0, -82.0, DVec3::Y));
+        assert!(o.mesh.max.x > 15.0);
+        // Driven through the whole bone: nothing is left behind it.
+        let v = closed(&e, g);
+        e.edit("Traverser", |c| { c.guide.bars[0].b = DVec3::new(-4.0, 12.0, -78.0); Ok(()) }).unwrap();
+        let o = e.case.get(g).unwrap();
+        assert!((o.mesh.max.y - inner).abs() < 1e-4 && topology::pieces(&o.mesh).len() == 1 && closed(&e, g) < v + 10.0, "{} {} {v}", o.mesh.max.y, closed(&e, g));
+        e.undo();
+        // A wider clearance pushes them back as well.
+        e.edit("Jeu", |c| reshape(c, g, |s| s.gap = 0.5)).unwrap();
+        let m = &e.case.get(g).unwrap().mesh;
+        assert!((m.max.y + 5.5).abs() < 1e-3, "{}", m.max.y);
+        assert!(m.verts.iter().all(|p| e.case.guide.fits[0].bone.signed_distance(*p) > 0.4999));
     }
 
     #[test]

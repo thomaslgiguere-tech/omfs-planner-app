@@ -65,6 +65,9 @@ impl Solid {
         Ok(Solid { m, patches: self.patches.iter().chain(&other.patches).copied().collect() })
     }
 
+    /// Its separate pieces.
+    pub fn pieces(&self) -> Vec<Solid> { self.m.decompose().into_iter().map(|m| Solid { m, patches: vec![] }).collect() }
+
     /// Everything on the side n points to, of the plane n . p = d.
     pub fn half(&self, n: DVec3, d: f64) -> Solid { Solid { m: self.m.trim_by_plane(n.to_array(), d), patches: self.patches.clone() } }
 

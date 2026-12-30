@@ -94,6 +94,7 @@ Les points à confirmer sont dans `journal.md`.
 | Manchons, trous de fixation et d'irrigation | Identique | 4 | `sleeves.py` ; essai `parite_guide` | à essayer ; mêmes chiffres que Blender |
 | Pins, bras, renforts | Identique | 4 | `pins.py` ; essai `parite_guide` | à essayer ; mêmes chiffres que Blender |
 | Méga Boolean | Remplacé | 4 | La recette fait l'ordre toute seule | à essayer |
+| Intrados protégé : ce qu'on ajoute au guide est coupé tout seul là où il dépasse vers l'os | Simplifié | 4 | Demande du chirurgien (2026-12-29) | à essayer |
 | Texte gravé ou en relief | Identique | 4 | `text_labels.py` | à essayer |
 | Base de modèle | Identique | 4 | `model_base.py` | à essayer |
 | Contrôle de l'occlusion avec le STL « bite » | Identique | 4 | `model_base.py` | à essayer sur un vrai bite |

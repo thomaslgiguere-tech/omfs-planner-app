@@ -46,6 +46,10 @@ pub const GUIDE_CLEARANCE: f64 = 0.1;
 pub const SELECT_FLAT_ANGLE: f64 = 40.0;
 /// cuts per edge of "Densifier la sélection" (1 = each triangle into 4)
 pub const DENSIFY_CUTS: usize = 1;
+/// mm added to the clearance: what is joined to a guide stops this far inside its fitting face, which stays as it is
+pub const GUIDE_FIT_MARGIN: f64 = 0.05;
+/// mm around a guide where the bone is kept clear of what is joined to it
+pub const GUIDE_FIT_REACH: f64 = 25.0;
 /// mm, voxel size when remeshing a guide watertight
 pub const GUIDE_REMESH_VOXEL: f64 = 0.2;
 /// mm, teeth + bone in one model: thinner gaps around the roots are filled
