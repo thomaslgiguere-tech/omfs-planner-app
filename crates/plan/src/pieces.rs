@@ -73,15 +73,18 @@ impl Arch {
     pub fn read(scan: &Mesh, model: &Mesh, up: DVec3) -> Result<Arch, String> { Self::facing(scan, model, up, None) }
     /// `front`: where the front of the arch is, when it is known; else its axis of symmetry says.
     pub fn facing(scan: &Mesh, model: &Mesh, up: DVec3, front: Option<DVec3>) -> Result<Arch, String> {
-        let crown = base::crowns(scan, up, SEG_CROWN_BAND, MODEL_TEETH_RADIUS, MODEL_OCCLUSAL_SPREAD);
+        // The teeth themselves, when they are recognised; else what stands near the cusps' plane, gum included.
+        let row = crate::row::of(scan, -up).filter(|r| r.frame.occlusal.dot(up) > 0.7 && front.is_none_or(|f| r.frame.anterior.dot(f) > 0.7));
+        let crown = row.as_ref().map_or_else(|| base::crowns(scan, up, SEG_CROWN_BAND, MODEL_TEETH_RADIUS, MODEL_OCCLUSAL_SPREAD), |r| r.crown.clone());
         let mut c = vec![];
         let mut m = vec![];
         for ((v, n), k) in scan.verts.iter().zip(scan.normals()).zip(&crown) { if *k { c.push(v.as_dvec3()); m.push(n.as_dvec3()); } }
         if c.len() < 1000 { return Err("Trop peu de couronnes sur ce scan pour lire l'arcade".into()); }
-        let mut frame = frame(&c, up);
-        if let Some(f) = front { frame.anterior = (f - f.dot(up) * up).normalize(); frame.left = frame.anterior.cross(up); }
+        let mut frame = row.as_ref().map_or_else(|| frame(&c, up), |r| Frame { origin: r.frame.origin, anterior: r.frame.anterior, left: r.frame.left, occlusal: up });
+        // Upright on the model's base, whatever the slope of the teeth.
+        if let Some(f) = front.or(row.as_ref().map(|r| r.frame.anterior)) { frame.anterior = (f - f.dot(up) * up).normalize(); frame.left = frame.anterior.cross(up); }
         let p = Points { flat: c.iter().map(|q| frame.flat(*q)).collect(), normal: m.iter().map(|n| dvec2(n.dot(frame.left), n.dot(frame.anterior))).collect() };
-        let (curve, s) = segments::arch_curve(&p.flat.iter().map(|x| x.0).collect::<Vec<_>>());
+        let (curve, s) = row.as_ref().map_or_else(|| segments::arch_curve(&p.flat.iter().map(|x| x.0).collect::<Vec<_>>()), |r| (r.curve.iter().zip(&r.tops).map(|(q, z)| frame.flat2(r.frame.at(*q, *z))).collect(), r.s.clone()));
         if curve.len() < 40 { return Err("La forme de l'arcade n'a pas été reconnue".into()); }
         let near = segments::tangents(&curve, SEG_TANGENT_SPAN);
         let walls = segments::walls(&curve, &near, &p, &p.flat, 0.0);
@@ -98,8 +101,10 @@ impl Arch {
             along: segments::tangents(&curve, SEG_DIRECTION_SPAN), inner: curve.iter().map(|q| q.y).sum::<f64>() / curve.len() as f64,
             height: segments::median(p.flat.iter().map(|x| x.1).collect(), 0.5), frame, curve, s, mid, stop, back, proposed: vec![], surface, guide: vec![], midline: vec![],
         };
-        let found = a.refined(&segments::contacts(&a.s, &[walls], mid), &p.flat);
-        a.proposed = found.par_iter().map(|at| a.cut(*at, false)).collect();
+        a.proposed = match &row {
+            Some(r) => r.between.par_iter().map(|b| a.cut_along(b.s, r.along(b), false)).collect(),
+            None => a.refined(&segments::contacts(&a.s, &[walls], mid), &p.flat).par_iter().map(|at| a.cut(*at, false)).collect(),
+        };
         let step = ((SEG_GUIDE_DASH / SEG_STEP) as usize).max(1);
         let l: Vec<Vec3> = a.curve.iter().step_by(step).map(|q| a.frame.at(*q, a.height).as_vec3()).collect();
         a.guide = l.chunks_exact(2).map(|w| [w[0], w[1]]).collect();
@@ -136,8 +141,9 @@ impl Arch {
         (self.curve[i - 1].lerp(self.curve[i], f), self.along[i - 1].lerp(self.along[i], f).normalize())
     }
 
-    pub fn cut(&self, s: f64, free: bool) -> Cut {
-        let (point, along) = self.on(s);
+    pub fn cut(&self, s: f64, free: bool) -> Cut { self.cut_along(s, self.on(s).1, free) }
+    fn cut_along(&self, s: f64, along: DVec2, free: bool) -> Cut {
+        let point = self.on(s).0;
         let inward = if along.perp().dot(dvec2(0.0, self.inner) - point) < 0.0 { -along.perp() } else { along.perp() };
         // The cut between the centrals counts as the first of the left side.
         let left = s >= self.mid - SEG_MIDLINE_SEARCH;
