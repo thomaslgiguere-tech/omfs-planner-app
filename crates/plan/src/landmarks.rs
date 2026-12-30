@@ -55,6 +55,7 @@ pub fn next_missing(case: &Case, id: &str) -> Option<&'static str> {
 pub fn place(case: &mut Case, id: &str, at: DVec3, on: Option<Id>) -> Result<(), String> {
     if kind(id).is_none() { return Err(format!("repère inconnu : {id}")); }
     case.landmarks.insert(id.into(), Landmark { at, ai: false, on });
+    crate::occlusion::landmark_moved(case, id);
     Ok(())
 }
 

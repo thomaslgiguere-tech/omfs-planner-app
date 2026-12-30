@@ -100,7 +100,8 @@ pub static ALL: &[Command] = commands! {
     "occlusion_rest" "Réafficher le reste" "" |c, _, _| { occlusion::show_rest(c); Ok(String::new()) };
     "occlusion_borders" "Bords d'origine" "" |c, _, _| { occlusion::restore_borders(c); Ok(String::new()) };
     "occlusion_flip" "Retourner et placer au-dessus" "" |c, _, _| { occlusion::flip_above(c)?; Ok(String::new()) };
-    "spring" "Ressort" "key (CR, CL, ML ou un numéro), upper [x,y,z], lower [x,y,z]" |c, _, a| { let k = a.text("key")?; c.occlusion.springs.retain(|s| s.key != k); occlusion::click(c, k, a.point("upper")?)?; occlusion::click(c, k, a.point("lower")?)?; Ok(String::new()) };
+    "spring" "Ressort" "key (CR, CL, ML, R6, L6 ou un numéro), upper [x,y,z], lower [x,y,z]" |c, _, a| { let k = a.text("key")?; c.occlusion.springs.retain(|s| s.key != k); occlusion::click(c, k, a.point("upper")?)?; occlusion::click(c, k, a.point("lower")?)?; Ok(String::new()) };
+    "spring_molar" "Ressort d'une molaire, à partir de ses deux repères" "key (R6 ou L6)" |c, _, a| occlusion::molar(c, a.text("key")?).map(|_| String::new());
     "spring_delete" "Supprimer un ressort" "key" |c, _, a| { let k = a.text("key")?; c.occlusion.springs.retain(|s| s.key != k); Ok(String::new()) };
     "seat" "Asseoir l'occlusion" "from_here" |c, p, a| occlusion::seat(c, a.flag("from_here"), &mut vec![], p);
     "seat_start" "Position de départ" "" |c, _, _| { occlusion::back_to_start(c); Ok(String::new()) };

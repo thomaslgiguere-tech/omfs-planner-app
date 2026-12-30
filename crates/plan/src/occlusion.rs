@@ -50,7 +50,9 @@ record! {
 }
 
 pub const NAMED: [(&str, &str); 3] = [("CR", "Canine droite"), ("CL", "Canine gauche"), ("ML", "Midline")];
-pub fn label(key: &str) -> String { NAMED.iter().find(|n| n.0 == key).map_or_else(|| format!("Ressort {key}"), |n| n.1.to_string()) }
+/// Springs made from two landmarks: key, name, the cusp above, the fossa below it meets.
+pub const MOLARS: [(&str, &str, &str, &str); 2] = [("R6", "Molaire 16 – 46", "U6_R", "L6_R"), ("L6", "Molaire 26 – 36", "U6_L", "L6_L")];
+pub fn label(key: &str) -> String { NAMED.iter().copied().chain(MOLARS.map(|m| (m.0, m.1))).find(|n| n.0 == key).map_or_else(|| format!("Ressort {key}"), |n| n.1.to_string()) }
 fn canine(key: &str) -> bool { matches!(key, "CR" | "CL") }
 
 impl Occlusion {
@@ -73,6 +75,7 @@ pub fn set_arch(case: &mut Case, upper: bool, id: Option<Id>) {
     let o = &mut case.occlusion;
     if (if upper { o.upper } else { o.lower }) != id { o.springs.clear(); o.record = None; }
     *(if upper { &mut o.upper } else { &mut o.lower }) = id;
+    fill_molars(case);
 }
 /// Before anything moves the upper arch: remember where it was.
 pub fn hold_start(case: &mut Case, id: Id) {
@@ -167,8 +170,43 @@ pub fn click(case: &mut Case, key: &str, at: DVec3) -> Result<(), String> {
         Some(p) => p.lower = Some(low),
         None => { s.retain(|p| p.key != key); s.push(Pair { key: key.into(), upper: up, lower: None }); }
     }
-    s.sort_by_key(|p| (NAMED.iter().position(|n| n.0 == p.key).unwrap_or(9), p.key.parse::<u32>().unwrap_or(0)));
+    sort(s);
     Ok(())
+}
+fn sort(s: &mut [Pair]) { s.sort_by_key(|p| (NAMED.iter().map(|n| n.0).chain(MOLARS.iter().map(|m| m.0)).position(|n| n == p.key).unwrap_or(9), p.key.parse::<u32>().unwrap_or(0))); }
+
+/// A landmark brought onto its scan, in the scan's own coordinates. It was placed on the CBCT teeth, in a slice, or on
+/// the scan itself, before the seating or after: the place of the scan it is closest to is the right one.
+fn on_scan(case: &Case, upper: bool, id: &str) -> Result<DVec3, String> {
+    let (u, l) = both(case)?;
+    let p = case.mark(id).ok_or_else(|| format!("Placez d'abord « {} » dans Repères", crate::landmarks::name(id)))?;
+    let (o, poses) = if upper { (u, vec![start(case).unwrap_or(u.pose), u.pose]) } else { (l, vec![l.pose]) };
+    let (d, q) = poses.iter().map(|w| { let n = o.mesh.nearest(w.inverse().transform_point3(p).as_vec3()); (n.distance as f64, n.point.as_dvec3()) }).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    if d > OCC_POINT_REACH { return Err(format!("« {} » est à {d:.1} mm de l'empreinte : superposez l'empreinte, ou replacez le point", crate::landmarks::name(id)).replace('.', ",")); }
+    Ok(q)
+}
+/// The spring of a molar, from its two landmarks.
+pub fn molar(case: &mut Case, key: &str) -> Result<(), String> {
+    let m = MOLARS.iter().find(|m| m.0 == key).ok_or("Ce ressort ne vient pas de repères")?;
+    let (up, low) = (on_scan(case, true, m.2)?, on_scan(case, false, m.3)?);
+    let s = &mut case.occlusion.springs;
+    s.retain(|p| p.key != key);
+    s.push(Pair { key: key.into(), upper: up, lower: Some(low) });
+    sort(s);
+    Ok(())
+}
+/// Those still missing, when their landmarks and the arches are there.
+pub fn fill_molars(case: &mut Case) { for m in MOLARS { if case.occlusion.springs.iter().all(|s| s.key != m.0) { let _ = molar(case, m.0); } } }
+/// A landmark was placed or moved: its spring follows. One it cannot make stays as it is.
+pub fn landmark_moved(case: &mut Case, id: &str) { if let Some(m) = MOLARS.iter().find(|m| m.2 == id || m.3 == id) { let _ = molar(case, m.0); } }
+/// The vertices of a scan were moved for good: what is written in its coordinates too.
+pub fn baked(case: &mut Case, scan: Id, pose: &DAffine3) {
+    let o = &mut case.occlusion;
+    for s in &mut o.springs {
+        if o.upper == Some(scan) { s.upper = pose.transform_point3(s.upper); }
+        if o.lower == Some(scan) { s.lower = s.lower.map(|q| pose.transform_point3(q)); }
+    }
+    for u in &mut o.untrimmed { if u.scan == scan { u.mesh = u.mesh.moved(pose).into(); } }
 }
 pub fn free_key(case: &Case) -> String { (case.occlusion.springs.iter().filter_map(|p| p.key.parse::<u32>().ok()).max().unwrap_or(0) + 1).to_string() }
 /// Is the next click on the upper arch?
@@ -427,6 +465,52 @@ pub(crate) mod tests {
         assert!(overlap(&c).unwrap().tripod());
         back_to_start(&mut c);
         assert!(summary(&c).is_none());
+    }
+
+    /// The two landmarks of a molar make its spring: on the scans, whether placed before or after the arch moved.
+    #[test]
+    fn molar_springs_come_from_the_landmarks() {
+        let mut c = two_sheets();
+        let (u, l) = (c.occlusion.upper.unwrap(), c.occlusion.lower.unwrap());
+        let up = c.get(u).unwrap().pose;
+        let on = |x: f64, y: f64| DVec3::new(x, y, bump(x as f32, y as f32) as f64);
+        let mark = |c: &mut Case, id: &str, p: DVec3| crate::landmarks::place(c, id, p, None).unwrap();
+        // In a slice: a little beside the surface.
+        mark(&mut c, "U6_R", up.transform_point3(on(-10.0, -9.0)) + DVec3::Z * 0.4);
+        assert!(c.occlusion.springs.is_empty());
+        mark(&mut c, "L6_R", on(-10.0, -9.0) - DVec3::Z * 0.4);
+        assert_eq!(c.occlusion.springs.iter().map(|s| (s.key.as_str(), s.lower.is_some())).collect::<Vec<_>>(), [("R6", true)]);
+        let s = c.occlusion.springs[0].clone();
+        assert!(s.upper.distance(on(-10.0, -9.0)) < 0.45 && s.lower.unwrap().distance(on(-10.0, -9.0)) < 0.45);
+        // Too far from the scan: nothing, and the reason.
+        mark(&mut c, "U6_L", DVec3::new(0.0, 0.0, 90.0));
+        mark(&mut c, "L6_L", on(10.0, -9.0));
+        assert!(c.occlusion.springs.len() == 1 && molar(&mut c, "L6").unwrap_err().contains("mm de l'empreinte"));
+        // The scan put in place afterwards: the same teeth.
+        let shift = DAffine3::from_translation(DVec3::new(0.0, 5.0, 0.0));
+        mark(&mut c, "U6_L", up.transform_point3(on(10.0, -9.0)));
+        assert_eq!(c.occlusion.springs.len(), 2);
+        let was = c.occlusion.springs.clone();
+        let m = c.get(l).unwrap().mesh.moved(&shift);
+        c.get_mut(l).unwrap().mesh = m.into();
+        baked(&mut c, l, &shift);
+        assert!(c.occlusion.springs[1].lower.unwrap().distance(was[1].lower.unwrap() + DVec3::Y * 5.0) < 1e-9 && c.occlusion.springs[1].upper == was[1].upper);
+        let mut c = two_sheets();
+        for (id, x) in [("U6_R", -10.0), ("U6_L", 10.0)] { mark(&mut c, id, up.transform_point3(on(x, -9.0))); }
+        for (id, x) in [("L6_R", -10.0), ("L6_L", 10.0)] { mark(&mut c, id, on(x, -9.0)); }
+        for q in [up.transform_point3(on(0.0, 10.0)), on(0.0, 10.0)] { click(&mut c, "ML", q).unwrap(); }
+        assert_eq!(c.occlusion.springs.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["ML", "R6", "L6"]);
+        // Three springs are enough to seat; then a landmark corrected on the seated arch still lands on the same tooth.
+        seat(&mut c, false, &mut vec![], &Progress::default()).unwrap();
+        assert!(ends(&c).iter().all(|e| e.1.distance(e.2.unwrap()) < 1.0));
+        let now = c.get(u).unwrap().pose;
+        mark(&mut c, "U6_R", now.transform_point3(on(-9.0, -9.0)));
+        assert!(c.occlusion.springs.iter().find(|s| s.key == "R6").unwrap().upper.distance(on(-9.0, -9.0)) < 0.1);
+        // Another scan: its springs again.
+        set_arch(&mut c, false, None);
+        assert!(c.occlusion.springs.is_empty());
+        set_arch(&mut c, false, Some(l));
+        assert_eq!(c.occlusion.full(), 2);
     }
 
     #[test]

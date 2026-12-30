@@ -99,6 +99,7 @@ pub fn align(case: &mut Case, scan: Id) -> Result<String, String> {
     case.get_mut(scan).unwrap().pose = fit::as_rigid(&(m * pose));
     let r = of_mut(case, scan);
     (r.points_rms, r.fit) = (Some(rms), None);
+    crate::occlusion::fill_molars(case);
     Ok(format!("Points superposés, écart {rms:.2} mm").replace('.', ","))
 }
 
@@ -220,6 +221,8 @@ pub fn freeze(case: &mut Case, scan: Id) -> Result<String, String> {
     for p in &mut r.pairs { p.scan = pose.transform_point3(p.scan); }
     r.file = pose * r.file;
     r.frozen = true;
+    crate::occlusion::baked(case, scan, &pose);
+    crate::occlusion::fill_molars(case);
     Ok(format!("{name} : position dentaire initiale cannée"))
 }
 pub fn unfreeze(case: &mut Case, scan: Id) { of_mut(case, scan).frozen = false; }

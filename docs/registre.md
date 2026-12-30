@@ -59,7 +59,7 @@ Les points à confirmer sont dans `journal.md`.
 | Repères céphalométriques : liste du chirurgien (2026-12-29), placés à la main | Simplifié | 3 | `landmarks.py`, `point_balls.py` | à essayer |
 | Placer, voir et glisser un repère dans une coupe | Identique | 3 | Demande du chirurgien (2026-12-29) | à essayer |
 | Importer des repères (JSON) ; repères par IA | Écarté | 3 | Demande du chirurgien (2026-12-29) : mal placés | écarté |
-| Ressorts d'occlusion créés à partir des cuspides 16, 26 et des fosses 46, 36 | Simplifié | 6 | Demande du chirurgien (2026-12-29) | à planifier |
+| Ressorts d'occlusion créés à partir des cuspides 16, 26 et des fosses 46, 36 | Simplifié | 6 | Demande du chirurgien (2026-12-29) | à essayer |
 | Seuils et lissages par défaut de la segmentation : 20, 43, 40, 40 % ; dents lissées à 10 | Remplacé | 5 | Demande du chirurgien (2026-12-29) | à essayer |
 | Repère clinique | Identique | 3 | `reference_frame.py` | à essayer |
 | Ostéotomie de génioplastie | Simplifié | 3 | `osteotomy.py`, `osteotomy_gizmos.py` | à essayer |

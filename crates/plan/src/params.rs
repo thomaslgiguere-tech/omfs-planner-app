@@ -186,6 +186,8 @@ pub const OCC_GRID_CELL: f64 = 0.75;
 pub const OCC_EXACT_BAND: f64 = 0.75;
 /// vertices per arch used by the spring solver
 pub const OCC_SAMPLES: usize = 4000;
+/// mm: a molar landmark farther than this from its scan does not make a spring
+pub const OCC_POINT_REACH: f64 = 2.0;
 /// a canine spring pulls this many times harder than another spring
 pub const OCC_CANINE_WEIGHT: f64 = 3.0;
 /// %: springs' share of the guidance; the rest is the magnet (closing the gaps)

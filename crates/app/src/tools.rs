@@ -94,6 +94,7 @@ pub fn click(app: &mut App, h: Hit) {
         Tool::Spring(key) => if app.now("Ressort", |c| occlusion::click(c, &key, h.at)).is_some() && occlusion::starts(app.case(), &key) {
             // This one is whole: the next named one still missing, or done.
             app.tool = occlusion::NAMED.iter().skip_while(|n| n.0 != key).skip(1).find(|n| app.case().occlusion.springs.iter().all(|s| s.key != n.0)).map_or(Tool::None, |n| Tool::Spring(n.0.into()));
+            if key == "R6" && app.case().occlusion.springs.iter().all(|s| s.key != "L6") { app.tool = Tool::Spring("L6".into()); }
             if key.parse::<u32>().is_ok() { app.tool = Tool::Spring(occlusion::free_key(app.case())); }
         },
         Tool::Landmark(id) => place(app, id, h.at, Some(h.object)),
@@ -160,7 +161,7 @@ pub fn prompt(app: &App) -> Option<String> {
         Tool::Text(_, None) => "Texte : cliquez où il commence   ·   Échap : terminer".into(),
         Tool::Text(_, Some(_)) => "Texte : cliquez où il finit   ·   Retour : reprendre".into(),
         Tool::Cuts => "Cliquez les traits à faire entre les dents (orange : choisi)   ·   Entrée ou Échap : terminer".into(),
-        Tool::Spring(key) => { let first = occlusion::starts(c, key); let t = match (key.as_str(), first) { ("ML", true) => "entre les deux centrales du haut", ("ML", false) => "entre les deux centrales du bas", ("CR" | "CL", true) => "la pointe de la canine du haut", ("CR" | "CL", false) => "l'embrasure canine-prémolaire du bas", (_, true) => "un point de l'arcade du haut", _ => "le point du bas qu'il doit rejoindre" }; format!("{} : cliquez {t}   ·   Échap : terminer", occlusion::label(key)) }
+        Tool::Spring(key) => { let first = occlusion::starts(c, key); let t = match (key.as_str(), first) { ("ML", true) => "entre les deux centrales du haut", ("ML", false) => "entre les deux centrales du bas", ("CR" | "CL", true) => "la pointe de la canine du haut", ("CR" | "CL", false) => "l'embrasure canine-prémolaire du bas", ("R6", true) => "la cuspide mésio-vestibulaire de la 16", ("R6", false) => "la fosse mésio-buccale de la 46", ("L6", true) => "la cuspide mésio-vestibulaire de la 26", ("L6", false) => "la fosse mésio-buccale de la 36", (_, true) => "un point de l'arcade du haut", _ => "le point du bas qu'il doit rejoindre" }; format!("{} : cliquez {t}   ·   Échap : terminer", occlusion::label(key)) }
         Tool::Landmark(id) => format!("{} — {}\nCliquez sur la surface, ou dans une coupe à gauche (molette : défiler)   ·   Échap : terminer", landmarks::name(id), landmarks::kind(id)?.help),
         Tool::Measure(None) => "Mesurer : cliquez le premier point   ·   Échap : terminer".into(),
         Tool::Measure(Some(_)) => "Mesurer : cliquez le deuxième point   ·   Échap : reprendre".into(),

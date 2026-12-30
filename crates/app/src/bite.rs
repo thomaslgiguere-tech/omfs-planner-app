@@ -163,7 +163,7 @@ pub fn decor(app: &App, d: &mut Decor) {
     }
     if o.split() { for (i, s) in o.segments.iter().enumerate() { if let Some(x) = case.get(s.id).filter(|x| x.visible) { d.labels.push((x.center(), format!("{}", i + 1), Color32::WHITE)); } } }
 }
-fn short(key: &str) -> &str { match key { "CR" => "Canine D", "CL" => "Canine G", "ML" => "Midline", k => k } }
+fn short(key: &str) -> &str { match key { "CR" => "Canine D", "CL" => "Canine G", "ML" => "Midline", "R6" => "16 – 46", "L6" => "26 – 36", k => k } }
 
 /// The cut line under the mouse.
 fn cut_at(app: &App, p: Vec2) -> Option<usize> {
@@ -276,7 +276,16 @@ fn seating_box(app: &mut App, ui: &mut Panel, up: Id, low: Id) {
             None => if toggle(ui, app.tool == Tool::Spring(key.into()), format!("+ Ressort {}", name.to_lowercase())).on_hover_text(if key == "ML" { "Le milieu des incisives du haut, puis celui du bas" } else { "La pointe de la canine du haut, puis l'embrasure canine-prémolaire du bas" }).clicked() { place(app, key); },
         }
     }
-    for e in ends.iter().filter(|e| NAMED.iter().all(|n| n.0 != e.0)) { row(app, ui, &e.0, e.1); }
+    for (key, name, cusp, fossa) in occlusion::MOLARS {
+        if let Some(e) = ends.iter().find(|e| e.0 == key) { row(app, ui, key, e.1); continue; }
+        // Both landmarks are there, yet no spring: it was removed, or the reason is told.
+        let placed = [cusp, fossa].iter().all(|m| app.case().mark(m).is_some());
+        let tip = if placed { "Entre les deux points déjà placés dans Repères" } else { "La cuspide mésio-vestibulaire du haut, puis la fosse mésio-buccale du bas. Se crée tout seul quand ces deux points sont placés dans Repères" };
+        if toggle(ui, app.tool == Tool::Spring(key.into()), format!("+ Ressort {}", name.to_lowercase())).on_hover_text(tip).clicked() {
+            if placed { if app.now("Ressort de molaire", |c| occlusion::molar(c, key)).is_some() { app.ui.more.bite.springs = true; } } else { place(app, key); }
+        }
+    }
+    for e in ends.iter().filter(|e| NAMED.iter().map(|n| n.0).chain(occlusion::MOLARS.map(|m| m.0)).all(|n| n != e.0)) { row(app, ui, &e.0, e.1); }
     if ui.button("+ Autre paire").on_hover_text("Un point de l'arcade du haut, puis celui du bas qu'il doit rejoindre").clicked() { let k = occlusion::free_key(app.case()); place(app, &k); }
     app.number(ui, "Poids des canines", Num { unit: " x", min: 1.0, max: 10.0, digits: 1, speed: 0.05 }, |c| c.occlusion.canine_weight, |c, v| c.occlusion.canine_weight = v);
 
